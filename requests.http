@@ -33,7 +33,8 @@ Content-Type: application/json
 
 {
   "requestId": "51bb0470-21c0-4e94-b1e8-05b0a33154f2",
-  "amount": 12000.00
+  "amount": 12000.00,
+  "paidOn": "2026-10-30"
 }
 
 > {% client.global.set("lastPaymentId", response.body.id); %}

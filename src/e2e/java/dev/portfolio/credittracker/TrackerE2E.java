@@ -24,7 +24,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.YearMonth;
 import java.util.Map;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
@@ -87,6 +90,37 @@ class TrackerE2E {
         createLoan(LOAN);
         recordPayment();
         checkReports();
+    }
+
+    @Test
+    void portfolioDemoMatchesReadme() throws IOException {
+        jdbc.execute(Files.readString(Path.of("demo", "R__portfolio.sql")));
+        page.reload();
+        assertThat(page.locator("#loan-list .loan-nav")).hasCount(3);
+        assertThat(page.locator("#loan-name")).hasText("Ремонт квартиры");
+        page.locator("#payment-amount").fill("12000");
+        page.getByText("Сохранить платёж").click();
+        assertThat(page.locator("#balance")).hasText("89 000,00 ₽");
+        assertThat(page.locator("#interest-paid")).hasText("1 000,00 ₽");
+
+        page.locator("#tab-early").click();
+        page.locator("#extra-monthly").fill("2000");
+        page.getByText("Сравнить варианты").click();
+        assertThat(page.locator("#interest-saved")).hasText("743,05 ₽");
+        assertThat(page.locator("#months-saved")).hasText("2 мес.");
+
+        page.getByText("Бюджет и план").click();
+        assertThat(page.locator("#strategy-comparison tbody tr td:last-child"))
+                .hasText(new String[]{"9 743,33 ₽", "11 214,72 ₽"});
+        page.locator("#calendar-month").fill(YearMonth.now().plusMonths(1).toString());
+        page.locator("#calendar-opening").fill("35000");
+        page.getByText("Показать календарь").click();
+        assertThat(page.locator("#calendar-message")).containsText("К 5 ");
+        assertThat(page.locator("#calendar-message")).containsText("не хватит 5 000,00 ₽");
+        assertThat(page.locator("#calendar-results tbody tr").nth(1)).containsText("Ремонт квартиры");
+        page.locator("#calendar-opening").fill("40000");
+        page.getByText("Показать календарь").click();
+        assertThat(page.locator("#calendar-message")).hasText("По указанным датам денег хватает.");
     }
 
     @Test

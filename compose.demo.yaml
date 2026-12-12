@@ -1,0 +1,31 @@
+name: credit-tracker-demo
+services:
+  demo-app:
+    build: .
+    environment:
+      DB_URL: jdbc:postgresql://demo-db:5432/credit_tracker_demo
+      DB_USERNAME: demo
+      DB_PASSWORD: demo
+      TZ: Europe/Moscow
+      SPRING_FLYWAY_LOCATIONS: classpath:db/migration,filesystem:/demo
+    volumes:
+      - ./demo:/demo:ro
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8082}:8080"
+    depends_on:
+      demo-db:
+        condition: service_healthy
+  demo-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: credit_tracker_demo
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+      TZ: Europe/Moscow
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo -d credit_tracker_demo"]
+      interval: 3s
+      timeout: 5s
+      retries: 15
