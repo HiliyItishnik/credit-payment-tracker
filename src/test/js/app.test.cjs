@@ -91,3 +91,17 @@ for (const type of ['LOAN', 'CREDIT_CARD', 'MICROLOAN']) {
     assert.equal(body.interestStartDate, type === 'MICROLOAN' ? '2026-01-02' : undefined);
   });
 }
+
+test('loan filters combine name type and status without mutating the cached list', () => {
+  const page = browser();
+  const loans = [
+    {id: 'paid', name: 'Банк закрытый', debtType: 'LOAN', balance: 0},
+    {id: 'active', name: 'Банк основной', debtType: 'LOAN', balance: 500},
+    {id: 'card', name: 'Карта', debtType: 'CREDIT_CARD', balance: 200}
+  ];
+  const filtered = page.context.filteredLoans(loans, 'БАНК', 'active', 'LOAN', 'balance-desc');
+  assert.deepEqual(Array.from(filtered, loan => loan.id), ['active']);
+  const sorted = page.context.filteredLoans(loans, '', 'all', 'all', 'balance-asc');
+  assert.deepEqual(Array.from(sorted, loan => loan.id), ['paid', 'card', 'active']);
+  assert.deepEqual(loans.map(loan => loan.id), ['paid', 'active', 'card']);
+});

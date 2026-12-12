@@ -9,6 +9,8 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.util.List;
 import java.util.UUID;
+import dev.portfolio.credittracker.reports.Csv;
+import org.springframework.http.HttpHeaders;
 
 @RestController
 @RequestMapping("/api/loans")
@@ -18,6 +20,20 @@ public class LoanController {
 
     @GetMapping
     public List<LoanSummary> list() { return service.list(); }
+
+    @GetMapping("/trash")
+    public List<LoanSummary> trash() { return service.trash(); }
+
+    @PostMapping("/{id}/restore")
+    public ResponseEntity<Void> restore(@PathVariable UUID id) {
+        service.restore(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{id}/details")
+    public LoanDetail updateDetails(@PathVariable UUID id, @Valid @RequestBody UpdateDetails request) {
+        return service.updateDetails(id, request);
+    }
 
     @PostMapping(consumes = "application/json")
     public ResponseEntity<LoanDetail> create(@Valid @RequestBody CreateLoan request) {
@@ -51,5 +67,25 @@ public class LoanController {
     public ResponseEntity<Void> undo(@PathVariable UUID id, @PathVariable UUID paymentId) {
         service.undo(id, paymentId);
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping(value = "/{id}/schedule.csv", produces = "text/csv;charset=UTF-8")
+    public ResponseEntity<String> scheduleCsv(@PathVariable UUID id,
+            @RequestParam(defaultValue = "0") BigDecimal extraMonthly, @RequestParam(defaultValue = "0") BigDecimal oneTimeExtra) {
+        var rows = service.forecast(id, extraMonthly, oneTimeExtra).scenario().rows().stream()
+                .map(row -> List.of(row.number(), row.date(), row.openingBalance(), row.payment(), row.interest(), row.principal(), row.balance())).toList();
+        return csv("schedule-" + id + ".csv", Csv.table(List.of("Период", "Дата", "Долг на начало", "Платёж", "Проценты", "Основной долг", "Остаток"), rows));
+    }
+
+    @GetMapping(value = "/{id}/history.csv", produces = "text/csv;charset=UTF-8")
+    public ResponseEntity<String> historyCsv(@PathVariable UUID id) {
+        var rows = service.get(id).payments().stream().map(row -> List.of(row.number(), row.date(), row.paidOn(),
+                row.amount(), row.interest(), row.principal(), row.balance())).toList();
+        return csv("history-" + id + ".csv", Csv.table(List.of("Период", "По графику", "Дата оплаты", "Платёж", "Проценты", "Основной долг", "Остаток"), rows));
+    }
+
+    private ResponseEntity<String> csv(String name, String body) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + name).body(body);
     }
 }

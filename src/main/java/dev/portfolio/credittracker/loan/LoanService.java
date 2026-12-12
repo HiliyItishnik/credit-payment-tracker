@@ -51,12 +51,21 @@ public class LoanService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<LoanSummary> list() {
+        return summaries(loans.findByDeletedAtIsNullOrderByCreatedAtAsc());
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<LoanSummary> trash() {
+        return summaries(loans.findByDeletedAtIsNotNullOrderByDeletedAtDesc());
+    }
+
+    private List<LoanSummary> summaries(List<Loan> records) {
         var latest = payments.findLatestForAllLoans().stream()
                 .collect(Collectors.toMap(PaymentRepository.LatestPayment::getLoanId, payment -> payment));
-        return loans.findAllByOrderByCreatedAtAsc().stream().map(loan -> {
+        return records.stream().map(loan -> {
             var payment = latest.get(loan.getId());
             BigDecimal balance = payment == null ? loan.getPrincipal() : payment.getBalance();
-            return new LoanSummary(loan.getId(), loan.getName(), loan.getPrincipal(), balance, loan.getAnnualRate(), loan.getDebtType());
+            return new LoanSummary(loan.getId(), loan.getName(), loan.getPrincipal(), balance, loan.getAnnualRate(), loan.getDebtType(), loan.getDeletedAt());
         }).toList();
     }
 
@@ -98,10 +107,21 @@ public class LoanService {
 
     @Transactional
     public void delete(UUID id) {
-        loans.findLockedById(id).ifPresent(loan -> {
-            payments.deleteAllForLoan(id);
-            loans.delete(loan);
-        });
+        loans.findLockedById(id).ifPresent(Loan::moveToTrash);
+    }
+
+    @Transactional
+    public void restore(UUID id) {
+        loans.findLockedIncludingDeletedById(id).orElseThrow(this::notFound).restore();
+    }
+
+    @Transactional
+    public LoanDetail updateDetails(UUID id, UpdateDetails request) {
+        Loan loan = loans.findLockedById(id).orElseThrow(this::notFound);
+        if (loan.getVersion() != request.version()) throw new ApiException(HttpStatus.CONFLICT, "Долг уже изменён. Обнови данные перед редактированием.");
+        loan.updateDetails(request.name(), request.notes());
+        loans.saveAndFlush(loan);
+        return detail(loan, history(id));
     }
 
     @Transactional
@@ -115,7 +135,7 @@ public class LoanService {
         payments.delete(last);
     }
 
-    private Loan find(UUID id) { return loans.findById(id).orElseThrow(this::notFound); }
+    private Loan find(UUID id) { return loans.findByIdAndDeletedAtIsNull(id).orElseThrow(this::notFound); }
     private void validateType(CreateLoan request) {
         if (request.debtType() == DebtType.MICROLOAN) {
             if (request.dailyRate() == null || request.interestStartDate() == null) {
@@ -161,7 +181,7 @@ public class LoanService {
                 loan.getMonthlyPayment().min(maximum), maximum, history.stream().map(this::view).toList(),
                 loan.getDebtType(), loan.getCreditLimit(),
                 loan.getCreditLimit() == null ? null : loan.getCreditLimit().subtract(balance),
-                loan.getDailyRate(), loan.getInterestStartDate());
+                loan.getDailyRate(), loan.getInterestStartDate(), loan.getNotes(), loan.getVersion());
     }
     private PaymentView view(Payment p) {
         return new PaymentView(p.getId(), p.getInstallmentNumber(), p.getDueDate(), p.getAmount(),

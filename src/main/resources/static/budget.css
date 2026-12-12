@@ -8,8 +8,10 @@
 .budget-entry input{margin-top:6px}
 .budget-period{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .budget-remove{padding:8px 10px;font-size:18px}
+.budget-row-actions{display:flex;gap:4px}
 .budget-actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:20px 0}
 .budget-totals{grid-template-columns:repeat(3,minmax(0,1fr));margin:18px 0}
+.calendar-totals{grid-template-columns:repeat(4,minmax(0,1fr))}
 .budget-totals div{background:#f1f6e7;border-radius:10px;padding:14px}
 .budget-totals dt{color:var(--muted);font-size:12px}
 .budget-totals dd{margin:7px 0 0;font-size:20px;font-weight:650;overflow-wrap:anywhere}
@@ -34,6 +36,11 @@
 .calendar-date-form label{margin:0}
 .calendar-date-form input{margin-top:6px}
 .budget-recovery{margin-bottom:20px}
+.annual-chart{display:grid;gap:7px;margin-top:16px}
+.annual-bar-row{display:grid;grid-template-columns:55px 1fr;gap:10px;align-items:center;font-size:12px}
+.annual-bar{display:flex;height:16px;background:#edf1e6;border-radius:4px;overflow:hidden}
+.annual-principal{background:#305a43}
+.annual-interest{background:#d98b54}
 #backup-acknowledge{display:inline-block;width:auto;margin:16px 8px 16px 0}
 #budget-comparison td{white-space:pre-line;vertical-align:top}
 @media(max-width:740px){
@@ -43,3 +50,4 @@
   .budget-one-off{grid-template-columns:repeat(2,minmax(0,1fr))}
   .budget-one-off .budget-remove{justify-self:start}
 }
+#calendar-results tr:focus{outline:2px solid var(--green);outline-offset:-2px;background:#f1f6e7}

@@ -81,3 +81,34 @@ test('a conflicting budget survives reload and can be restored against the lates
   assert.equal(requests[1].reserve, '500');
   assert.equal(page.storage.has('credit-tracker-budget-draft'), false);
 });
+
+test('autosave preserves incomplete fields and a new row without inventing an ID', () => {
+  const page = browser();
+  const row = {dataset: {entryId: ''}, querySelectorAll: () => [
+    {name: 'name', value: ''}, {name: 'amount', value: '12,'}, {name: 'day', value: ''},
+    {name: 'fromMonth', value: '2026-12'}, {name: 'untilMonth', value: ''}
+  ]};
+  page.element('incomes').children.push(row);
+  vm.runInContext('budgetVersion = 3; markEdited();', page.context);
+  const saved = JSON.parse(page.storage.get('credit-tracker-budget-autosave'));
+  assert.equal(saved.version, 3);
+  assert.equal(saved.incomes[0].amount, '12,');
+  assert.equal(saved.incomes[0].id, null);
+  assert.equal(saved.incomes[0].fromMonth, '2026-12');
+  vm.runInContext('clearDraft();', page.context);
+  assert.equal(page.storage.has('credit-tracker-budget-autosave'), false);
+});
+
+test('restoring a draft keeps a new row ID empty in the DOM', () => {
+  const page = browser();
+  const dataset = {};
+  let id;
+  Object.defineProperty(dataset, 'entryId', {set: value => { id = String(value); }, get: () => id});
+  page.element('incomes').children.push({dataset});
+  vm.runInContext(`
+    tableInto = () => {}; renderPlan = () => {}; resetPayday = () => {}; resetReview = () => {};
+    renderOverview({budget: {version: 1, incomes: [{id: null}], expenses: [], oneOffs: []},
+      plan: {status: 'NO_DEBTS'}, alternative: {status: 'NO_DEBTS'}});
+  `, page.context);
+  assert.equal(id, '');
+});

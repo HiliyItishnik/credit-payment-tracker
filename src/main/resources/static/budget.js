@@ -15,8 +15,11 @@ let paydayRevision = 0;
 let calendarView = null;
 const removedRows = [];
 const draftKey = 'credit-tracker-budget-draft';
+const autosaveKey = 'credit-tracker-budget-autosave';
 let recoveryDraft = null;
 let recoveryVersion = null;
+let pendingAutosave = null;
+let scenarioRevision = 0;
 const now = new Date();
 const currentMonth = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
 const dayFormat = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long'});
@@ -34,9 +37,21 @@ async function budgetApi(options, path = '') {
 }
 
 function markEdited() {
-  $('budget-status').textContent = 'Есть несохранённые изменения.';
+  $('budget-status').textContent = 'Есть несохранённые изменения. Черновик сохраняется в этой вкладке.';
   $('budget-result').hidden = true;
   $('budget-tools').hidden = true;
+  resetScenario();
+  try {
+    sessionStorage.setItem(autosaveKey, JSON.stringify({version: budgetVersion,
+      incomes: [...$('incomes').children].map(rawEntry), expenses: [...$('expenses').children].map(rawEntry),
+      oneOffs: [...$('oneOffs').children].map(rawEntry), reserve: $('budget-reserve').value,
+      openingReserve: $('budget-opening-reserve').value}));
+  } catch {}
+}
+
+function rawEntry(row) {
+  return {id: row.dataset.entryId || null,
+    ...Object.fromEntries([...row.querySelectorAll('input[name], select[name]')].map(input => [input.name, input.value]))};
 }
 
 function addEntry(group, entry = {}, focus = false) {
@@ -99,7 +114,23 @@ function addEntry(group, entry = {}, focus = false) {
     markEdited();
     $(oneOff ? 'add-one-off' : group === 'incomes' ? 'add-income' : 'add-expense').focus();
   });
-  row.append(remove);
+  const duplicate = element('button', '⧉', 'button secondary budget-remove');
+  duplicate.type = 'button';
+  duplicate.setAttribute('aria-label', 'Скопировать строку');
+  duplicate.title = 'Скопировать строку';
+  duplicate.addEventListener('click', () => {
+    if ($(group).children.length >= (oneOff ? 100 : 50)) {
+      showError(new Error('В этом разделе достигнут предел количества строк.'));
+      return;
+    }
+    const copy = addEntry(group, {...rawEntry(row), id: null}, true);
+    row.after(copy);
+    copy.querySelector('[name=name]').focus();
+    markEdited();
+  });
+  const actions = element('div', '', 'budget-row-actions');
+  actions.append(duplicate, remove);
+  row.append(actions);
   if (!oneOff) {
     const period = element('div', '', 'budget-period');
     for (const [field, title] of [['fromMonth', 'С месяца'], ['untilMonth', 'По месяц включительно']]) {
@@ -117,6 +148,7 @@ function addEntry(group, entry = {}, focus = false) {
   }
   $(group).append(row);
   if (focus) name.focus();
+  return row;
 }
 
 function clearRemovedRows() {
@@ -252,7 +284,7 @@ function renderOverview(result) {
   overview = result;
   budgetVersion = result.budget.version;
   for (const group of groups) {
-    result.budget[group].forEach((entry, index) => { $(group).children[index].dataset.entryId = entry.id; });
+    result.budget[group].forEach((entry, index) => { $(group).children[index].dataset.entryId = entry.id ?? ''; });
   }
   const strategies = [['Сначала дорогие', result.plan], ['Сначала маленькие', result.alternative]];
   tableInto('strategy-comparison', ['Стратегия', 'Погашение всех долгов', 'Всего процентов'],
@@ -262,9 +294,11 @@ function renderOverview(result) {
   $('calendar-results').hidden = true;
   calendarView = null;
   $('calendar-filters').hidden = true;
+  $('calendar-summary').hidden = true;
   $('calendar-message').textContent = '';
   resetPayday();
   resetReview();
+  resetScenario();
 }
 
 function amountInput(id) {
@@ -324,6 +358,54 @@ function resetPayday() {
 }
 
 $('payday-balance').addEventListener('input', resetPayday);
+
+function resetScenario() {
+  scenarioRevision++;
+  $('scenario-message').textContent = '';
+  $('scenario-comparison').hidden = $('portfolio-scenario-months').hidden = $('portfolio-scenario-totals').hidden = true;
+}
+
+function signedAmount(id) {
+  const value = $(id).value.trim().replace(',', '.');
+  if (!/^[+-]?\d+(\.\d{1,2})?$/.test(value) || Math.abs(Number(value)) > 5e10) {
+    throw new Error('Укажи изменение от −50 до 50 млрд ₽ с точностью до копеек.');
+  }
+  return value;
+}
+$('portfolio-scenario-from').value = currentMonth;
+$('portfolio-scenario-from').min = currentMonth;
+$('portfolio-scenario-form').addEventListener('input', resetScenario);
+$('portfolio-scenario-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  resetScenario();
+  const revision = scenarioRevision;
+  const form = event.currentTarget;
+  setToolBusy(form, true);
+  $('scenario-message').classList.remove('error');
+  try {
+    const result = await budgetApi({method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
+      incomeChange: signedAmount('portfolio-income-change'), expenseChange: signedAmount('portfolio-expense-change'),
+      fromMonth: $('portfolio-scenario-from').value, untilMonth: $('portfolio-scenario-until').value || null,
+      strategy: $('portfolio-scenario-strategy').value, version: budgetVersion
+    })}, '/scenario');
+    if (revision !== scenarioRevision) return;
+    const rows = [['Сохранённый бюджет', result.baseline], ['Сценарий', result.scenario]];
+    tableInto('scenario-comparison', ['Вариант', 'Погашение', 'Будущие проценты', 'Дефицит'], rows.map(([name, plan]) => [
+      name, describeForecast(plan), plan.payoffMonth ? money(plan.interest) : '—',
+      plan.shortfall ? monthName(plan.shortfall.month) + ' · ' + money(plan.shortfall.missing) : '—'
+    ]));
+    $('portfolio-interest-saved').textContent = result.interestSaved == null ? '—' : money(result.interestSaved);
+    $('portfolio-months-saved').textContent = result.monthsSaved == null ? '—' : String(result.monthsSaved);
+    $('portfolio-scenario-totals').hidden = false;
+    tableInto('portfolio-scenario-months', ['Месяц', 'Платежи по долгам', 'Свободно после платежей', 'Резерв'],
+      result.scenario.months.map(month => [monthName(month.month), money(month.total), money(month.remaining), money(month.reserveBalance)]));
+    $('scenario-message').textContent = 'Сценарий рассчитан. Отрицательная экономия означает увеличение процентов или срока.';
+  } catch (error) {
+    if (revision !== scenarioRevision) return;
+    $('scenario-message').classList.add('error'); $('scenario-message').textContent = error.message;
+  } finally { setToolBusy(form, false); }
+});
+
 $('payday-form').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -388,6 +470,7 @@ async function loadCalendar(month, opening) {
   $('calendar-results').hidden = true;
   calendarView = null;
   $('calendar-filters').hidden = true;
+  $('calendar-summary').hidden = true;
   message.classList.remove('error');
   message.textContent = 'Рассчитываем календарь…';
   setToolBusy(form, true);
@@ -421,6 +504,7 @@ function visibleCalendarRows(rows, filter, today) {
     const pending = !completed && event.kind !== 'RECORDED_PAYMENT';
     if (filter === 'pending') return pending;
     if (filter === 'upcoming') return pending && event.date >= today;
+    if (filter === 'past') return pending && event.date < today;
     return true;
   });
 }
@@ -430,6 +514,13 @@ function renderCalendarRows() {
   const {month, opening, rows} = calendarView;
   const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
   const visible = visibleCalendarRows(rows, $('calendar-filter').value, today);
+  const pending = visibleCalendarRows(rows, 'pending', today);
+  for (const [kind, id] of [['INCOME', 'calendar-pending-income'], ['EXPENSE', 'calendar-pending-expenses'], ['PAYMENT', 'calendar-pending-debts']]) {
+    $(id).textContent = money(pending.filter(row => row.event.kind === kind)
+      .reduce((sum, row) => sum + Number(row.remainingAmount ?? row.event.amount), 0));
+  }
+  $('calendar-past-count').textContent = visibleCalendarRows(rows, 'past', today).length;
+  $('calendar-summary').hidden = false;
   $('calendar-count').textContent = 'Показано ' + visible.length + ' из ' + rows.length
     + '. Остатки рассчитаны по всем операциям месяца.';
   const kinds = {INCOME: 'Доход', EXPENSE: 'Расход', PAYMENT: 'Платёж по графику', RECORDED_PAYMENT: 'Записанный платёж'};
@@ -566,6 +657,7 @@ $('calendar-form').addEventListener('input', () => {
   $('calendar-results').hidden = true;
   calendarView = null;
   $('calendar-filters').hidden = true;
+  $('calendar-summary').hidden = true;
   $('calendar-message').textContent = '';
 });
 
@@ -641,8 +733,29 @@ function clearDraft() {
   recoveryDraft = null;
   recoveryVersion = null;
   try { sessionStorage.removeItem(draftKey); } catch {}
+  try { sessionStorage.removeItem(autosaveKey); } catch {}
   $('budget-recovery').hidden = true;
+  $('budget-autosave').hidden = true;
+  pendingAutosave = null;
 }
+
+function validDraft(value) {
+  return value && Number.isInteger(value.version) && value.version >= 0
+    && groups.every(group => Array.isArray(value[group]) && value[group].length <= (group === 'oneOffs' ? 100 : 50)
+      && value[group].every(entry => entry && typeof entry.name === 'string'));
+}
+
+$('budget-autosave-restore').addEventListener('click', () => {
+  if (!pendingAutosave) return;
+  renderBudget({...overview, budget: pendingAutosave});
+  markEdited();
+  $('budget-autosave').hidden = true;
+});
+$('budget-autosave-discard').addEventListener('click', () => {
+  try { sessionStorage.removeItem(autosaveKey); } catch {}
+  pendingAutosave = null;
+  $('budget-autosave').hidden = true;
+});
 
 $('budget-reload').addEventListener('click', async () => {
   setBusy(true);
@@ -727,18 +840,42 @@ async function loadBudget() {
     renderBudget(result);
     try {
       const stored = JSON.parse(sessionStorage.getItem(draftKey));
-      if (stored && groups.every(group => Array.isArray(stored[group])
-          && stored[group].length <= (group === 'oneOffs' ? 100 : 50)
-          && stored[group].every(entry => entry && typeof entry.name === 'string'))) {
+      if (validDraft(stored)) {
         recoveryDraft = stored;
         compareDraft(result.budget);
         $('budget-recovery-message').textContent = 'В этой вкладке есть черновик после конфликта сохранения. Сравни его с актуальной версией и при необходимости верни в форму.';
+      }
+    } catch {}
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(autosaveKey));
+      if (validDraft(stored)) {
+        pendingAutosave = stored;
+        $('budget-autosave').hidden = false;
       }
     } catch {}
   } catch (error) {
     showError(error);
   } finally {
     $('budget-loading').hidden = true;
+  }
+  const date = new URLSearchParams(location.search).get('date');
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const month = date.slice(0, 7);
+    const input = $('calendar-month');
+    input.value = month;
+    if (!input.checkValidity()) { input.value = currentMonth; return; }
+    if (await loadCalendar(month, $('calendar-opening').value)) {
+      const {rows} = calendarView;
+      const index = rows.findIndex(({event, completed}) => event.date === date && event.kind === 'INCOME' && !completed);
+      const results = $('calendar-results');
+      const row = results.querySelectorAll('tbody tr')[index];
+      if (row) {
+        row.tabIndex = -1;
+        row.focus();
+      } else {
+        results.focus();
+      }
+    }
   }
 }
 

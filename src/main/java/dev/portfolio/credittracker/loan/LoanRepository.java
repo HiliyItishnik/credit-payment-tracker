@@ -10,9 +10,15 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface LoanRepository extends JpaRepository<Loan, UUID> {
-    List<Loan> findAllByOrderByCreatedAtAsc();
+    List<Loan> findByDeletedAtIsNullOrderByCreatedAtAsc();
+    List<Loan> findByDeletedAtIsNotNullOrderByDeletedAtDesc();
+    Optional<Loan> findByIdAndDeletedAtIsNull(UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select loan from Loan loan where loan.id = :id and loan.deletedAt is null")
+    Optional<Loan> findLockedById(@Param("id") UUID id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select loan from Loan loan where loan.id = :id")
-    Optional<Loan> findLockedById(@Param("id") UUID id);
+    Optional<Loan> findLockedIncludingDeletedById(@Param("id") UUID id);
 }

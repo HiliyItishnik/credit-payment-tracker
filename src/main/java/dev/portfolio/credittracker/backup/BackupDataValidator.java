@@ -53,6 +53,9 @@ public class BackupDataValidator {
         var terms = new HashMap<UUID, AmortizationCalculator.Terms>();
         for (var row : data.get("loans")) {
             UUID id = uuid(row, "id");
+            require(amount(row, "version").longValueExact() >= 0);
+            require(row.get("notes") == null || row.get("notes") instanceof String notes && notes.length() <= 2000);
+            if (row.get("deleted_at") != null) Instant.parse(text(row, "deleted_at"));
             var type = DebtType.valueOf(text(row, "debt_type"));
             var request = new CreateLoan(text(row, "name"), amount(row, "principal"), amount(row, "annual_rate"),
                     amount(row, "monthly_payment"), date(row, "first_payment_date"), type,

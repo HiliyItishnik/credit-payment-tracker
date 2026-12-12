@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -105,6 +106,51 @@ public class BudgetService {
         return new Overview(budget,
                 planner.plan(debts, today, inputs, HIGHEST_INTEREST),
                 planner.plan(debts, today, inputs, SMALLEST_BALANCE));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ScenarioResult scenario(Scenario request) {
+        Budget budget = loadBudget();
+        if (request.version() != null && !request.version().equals(budget.version())) {
+            throw new ApiException(HttpStatus.CONFLICT, "Бюджет изменился. Обнови его перед расчётом сценария.");
+        }
+        YearMonth current = YearMonth.now();
+        YearMonth from = request.fromMonth() == null ? current : request.fromMonth();
+        YearMonth until = request.untilMonth();
+        validateMonth(from);
+        if (until != null) validateMonth(until);
+        if (from.isBefore(current) || until != null && until.isBefore(from)) {
+            throw new CalculationException("Выбери текущий или будущий период сценария с окончанием не раньше начала.");
+        }
+        var strategy = request.strategy() == null ? HIGHEST_INTEREST : request.strategy();
+        if (strategy == MINIMUM_ONLY) throw new CalculationException("Выбери стратегию дорогих или маленьких долгов.");
+        var totals = plannedTotals(budget, current);
+        BigDecimal available = totals.income().subtract(totals.expenses()).subtract(totalPaid(current));
+        var original = inputs(budget, available);
+        BigDecimal currentIncome = from.equals(current) ? request.incomeChange() : ZERO;
+        BigDecimal currentExpense = from.equals(current) ? request.expenseChange() : ZERO;
+        BigDecimal currentChange = currentIncome.subtract(currentExpense);
+        var adjustments = new HashMap<>(original.adjustments());
+        for (int offset = 0; offset < MAX_MONTHS; offset++) {
+            YearMonth month = current.plusMonths(offset);
+            boolean applies = !month.isBefore(from) && (until == null || !month.isAfter(until));
+            BigDecimal income = applies ? request.incomeChange() : ZERO;
+            BigDecimal expenses = applies ? request.expenseChange() : ZERO;
+            if (total(budget.incomes(), month).add(income).signum() < 0
+                    || total(budget.expenses(), month).add(expenses).signum() < 0) {
+                throw new CalculationException("В " + month + " сценарий даёт отрицательные доходы или расходы.");
+            }
+            if (offset > 0) adjustments.merge(month, income.subtract(expenses).subtract(currentChange), BigDecimal::add);
+        }
+        var changed = new RepaymentPlanner.Inputs(original.income().add(currentIncome), original.expenses().add(currentExpense),
+                available.add(currentChange), budget.reserve(), budget.openingReserve(), adjustments);
+        var debts = activeDebts();
+        var baseline = planner.plan(debts, LocalDate.now(), original, strategy);
+        var scenario = planner.plan(debts, LocalDate.now(), changed, strategy);
+        boolean comparable = baseline.payoffMonth() != null && scenario.payoffMonth() != null;
+        return new ScenarioResult(baseline, scenario, comparable ? baseline.interest().subtract(scenario.interest()) : null,
+                comparable ? java.time.temporal.ChronoUnit.MONTHS.between(scenario.payoffMonth(), baseline.payoffMonth()) : null,
+                budget.version());
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -224,6 +270,52 @@ public class BudgetService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public UpcomingPayments upcomingPayments(BigDecimal balance) {
+        if (balance != null) validateBalance(balance);
+        LocalDate today = LocalDate.now();
+        LocalDate through = today.plusDays(6);
+        var debts = activeDebts();
+        var byId = debts.stream().collect(Collectors.toMap(RepaymentPlanner.Debt::id, debt -> debt));
+        var schedule = minimumSchedule(today, debts).months();
+        var payday = CashCalendar.untilPayday(today, balance == null ? ZERO : balance, loadBudget(), schedule,
+                calendarProgress(), calendarDates());
+
+        var overdue = new ArrayList<PaymentDue>();
+        var upcoming = new ArrayList<PaymentDue>();
+        BigDecimal deferredOverdue = ZERO;
+        YearMonth nextMonth = YearMonth.from(today).plusMonths(1);
+        // An older unpaid installment is moved forward in the cash calendar. Show its original
+        // date here, and count it only once even if the cash calendar already includes it.
+        for (var month : schedule) {
+            if (month.month().isAfter(nextMonth)) break;
+            for (var payment : month.payments()) {
+                var debt = byId.get(payment.debtId());
+                LocalDate originalDue = debt.terms().firstPaymentDate().plusMonths(debt.completedPeriods());
+                if (payment.installment() == debt.completedPeriods() + 1 && originalDue.isBefore(today)) {
+                    overdue.add(new PaymentDue(payment.debtId(), payment.name(), originalDue, payment.amount()));
+                    if (payday.nextIncomeDate() != null && !payment.date().isBefore(payday.nextIncomeDate())) {
+                        deferredOverdue = deferredOverdue.add(payment.amount());
+                    }
+                } else if (!payment.date().isAfter(through)) {
+                    upcoming.add(new PaymentDue(payment.debtId(), payment.name(), payment.date(), payment.amount()));
+                }
+            }
+        }
+        var byDate = Comparator.comparing(PaymentDue::date).thenComparing(PaymentDue::name).thenComparing(PaymentDue::loanId);
+        overdue.sort(byDate);
+        upcoming.sort(byDate);
+        BigDecimal shortfall = balance == null || payday.remaining() == null ? null
+                : deferredOverdue.subtract(payday.remaining()).max(ZERO);
+        return new UpcomingPayments(through, List.copyOf(overdue), totalDue(overdue),
+                List.copyOf(upcoming), totalDue(upcoming), payday.nextIncomeDate(), shortfall,
+                payday.undatedExpenses(), payday.incompleteDebtSchedule());
+    }
+
+    private BigDecimal totalDue(List<PaymentDue> payments) {
+        return payments.stream().map(PaymentDue::amount).reduce(ZERO, BigDecimal::add);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public DebtOverview debtOverview() {
         LocalDate today = LocalDate.now();
         YearMonth current = YearMonth.from(today);
@@ -237,8 +329,8 @@ public class BudgetService {
         jdbc.sql("""
                 SELECT CAST(date_trunc('month', pay_date) AS date), SUM(principal)
                 FROM (
-                    SELECT COALESCE(paid_on, CAST(recorded_at AT TIME ZONE :zone AS date)) AS pay_date, principal
-                    FROM payments
+                    SELECT COALESCE(p.paid_on, CAST(p.recorded_at AT TIME ZONE :zone AS date)) AS pay_date, p.principal
+                    FROM payments p JOIN loans l ON l.id = p.loan_id WHERE l.deleted_at IS NULL
                 ) history
                 WHERE pay_date >= :start AND pay_date < :end
                 GROUP BY 1
@@ -367,7 +459,7 @@ public class BudgetService {
                 """).param("zone", ZoneId.systemDefault().getId())
                 .query((rs, row) -> Map.entry(rs.getObject(1, UUID.class), YearMonth.from(rs.getObject(2, LocalDate.class))))
                 .list().forEach(entry -> lastPaidDates.put(entry.getKey(), entry.getValue()));
-        return loans.findAllByOrderByCreatedAtAsc().stream().map(loan -> {
+        return loans.findByDeletedAtIsNullOrderByCreatedAtAsc().stream().map(loan -> {
             var last = latest.get(loan.getId());
             return new RepaymentPlanner.Debt(loan.getId(), loan.getName(), loan.terms(),
                     last == null ? loan.getPrincipal() : last.getBalance(),
@@ -385,7 +477,7 @@ public class BudgetService {
                 SELECT pay_date, amount, name FROM (
                     SELECT COALESCE(p.paid_on, CAST(p.recorded_at AT TIME ZONE :zone AS date)) AS pay_date,
                            p.amount, l.name, p.recorded_at
-                    FROM payments p JOIN loans l ON l.id = p.loan_id
+                    FROM payments p JOIN loans l ON l.id = p.loan_id WHERE l.deleted_at IS NULL
                 ) events
                 WHERE pay_date >= :start AND pay_date < :end
                 ORDER BY pay_date, recorded_at

@@ -83,6 +83,7 @@ $('backup-restore').addEventListener('submit', async event => {
     await requestJson('/api/backup/restore', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({backup: selectedBackup, currentChecksum})}, 60000);
     try { sessionStorage.removeItem('credit-tracker-budget-draft'); } catch {}
+    try { sessionStorage.removeItem('credit-tracker-budget-autosave'); } catch {}
     location.href = '/';
   } catch (error) {
     resetPreview();

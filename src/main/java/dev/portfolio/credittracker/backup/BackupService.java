@@ -53,7 +53,7 @@ public class BackupService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Backup export() {
         var data = snapshot();
-        var backup = new Backup(1, Instant.now(), data, null);
+        var backup = new Backup(2, Instant.now(), data, null);
         return new Backup(backup.formatVersion(), backup.createdAt(), data, backupChecksum(backup));
     }
 
@@ -67,6 +67,7 @@ public class BackupService {
     @Transactional
     public Map<String, Integer> restore(Restore request) {
         validate(request.backup());
+        var restoredData = compatibleData(request.backup());
         try {
             jdbc.sql("LOCK TABLE " + String.join(", ", TABLES.keySet()) + " IN ACCESS EXCLUSIVE MODE NOWAIT").update();
         } catch (DataAccessException ex) {
@@ -80,13 +81,14 @@ public class BackupService {
             throw new ApiException(HttpStatus.CONFLICT, "После предварительной проверки данные изменились. Проверь файл ещё раз.");
         }
         long version = jdbc.sql("SELECT COALESCE(MAX(version), 0) FROM monthly_budget").query(Long.class).single();
+        long loanVersion = jdbc.sql("SELECT COALESCE(MAX(version), 0) FROM loans").query(Long.class).single();
         for (var table : TABLES.keySet().stream().toList().reversed()) jdbc.sql("DELETE FROM " + table).update();
         for (var table : TABLES.keySet()) {
             jdbc.sql("INSERT INTO " + table + " SELECT * FROM jsonb_populate_recordset(NULL::" + table + ", CAST(:rows AS jsonb))")
-                    .param("rows", json.writeValueAsString(request.backup().data().get(table))).update();
+                    .param("rows", json.writeValueAsString(restoredData.get(table))).update();
         }
         // Reject lossy conversion, missing columns and unexpected fields before committing.
-        if (!checksum(snapshot()).equals(checksum(request.backup().data()))) {
+        if (!checksum(portableSnapshot(snapshot())).equals(checksum(portableSnapshot(restoredData)))) {
             throw new CalculationException("Структура или точность данных файла не совпадает с форматом приложения.");
         }
         // Also invalidate open forms when the imported copy contains no budget row.
@@ -96,6 +98,7 @@ public class BackupService {
                 ON CONFLICT (id) DO UPDATE SET version = GREATEST(monthly_budget.version, :version) + 1
                 """)
                 .param("version", version).update();
+        jdbc.sql("UPDATE loans SET version = version + :offset").param("offset", loanVersion + 1).update();
         return counts(request.backup().data());
     }
 
@@ -108,14 +111,42 @@ public class BackupService {
     }
 
     private void validate(Backup backup) {
-        if (backup == null || backup.formatVersion() != 1 || backup.createdAt() == null || backup.data() == null
+        if (backup == null || (backup.formatVersion() != 1 && backup.formatVersion() != 2) || backup.createdAt() == null || backup.data() == null
                 || !backup.data().keySet().equals(TABLES.keySet())
                 || backup.data().values().stream().anyMatch(rows -> rows == null || rows.stream().anyMatch(row -> row == null))
                 || backup.data().values().stream().mapToLong(List::size).sum() > 100000
                 || !backupChecksum(backup).equals(backup.checksum())) {
             throw new CalculationException("Файл повреждён или имеет неподдерживаемый формат резервной копии.");
         }
-        validator.validate(backup.data());
+        validator.validate(compatibleData(backup));
+    }
+
+    private Map<String, List<Map<String, Object>>> compatibleData(Backup backup) {
+        if (backup.formatVersion() == 2) return backup.data();
+        var data = new LinkedHashMap<>(backup.data());
+        data.put("loans", backup.data().get("loans").stream().map(row -> {
+            Map<String, Object> migrated = new LinkedHashMap<>(row);
+            migrated.putIfAbsent("notes", null);
+            migrated.putIfAbsent("deleted_at", null);
+            migrated.putIfAbsent("version", 0);
+            return migrated;
+        }).toList());
+        return data;
+    }
+
+    private Map<String, List<Map<String, Object>>> portableSnapshot(Map<String, List<Map<String, Object>>> source) {
+        var data = new LinkedHashMap<>(source);
+        for (String table : List.of("loans", "payments")) {
+            List<String> times = table.equals("loans") ? List.of("created_at", "deleted_at") : List.of("recorded_at");
+            data.put(table, source.get(table).stream().map(row -> {
+                Map<String, Object> normalized = new LinkedHashMap<>(row);
+                for (String field : times) {
+                    if (row.get(field) != null) normalized.put(field, Instant.parse(row.get(field).toString()).toString());
+                }
+                return normalized;
+            }).toList());
+        }
+        return data;
     }
 
     private Map<String, Integer> counts(Map<String, List<Map<String, Object>>> data) {

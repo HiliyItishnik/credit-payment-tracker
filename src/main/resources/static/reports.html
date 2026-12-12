@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Журнал и отчёты — Платёж</title>
+  <link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/budget.css">
+  <script src="/request.js" defer></script><script src="/reports.js" defer></script>
+</head>
+<body><main class="budget-page">
+  <header class="topbar"><a href="/">← К долгам</a><a href="/budget.html">Бюджет и план</a></header>
+  <div class="page-heading"><div><p class="eyebrow">МОИ РЕЗУЛЬТАТЫ</p><h1>Журнал и отчёты</h1></div></div>
+  <section class="card budget-card" aria-labelledby="journal-title">
+    <h2 id="journal-title">Все платежи</h2>
+    <p class="subtle">Отбор по фактической дате оплаты. Долги из корзины появятся после восстановления.</p>
+    <form id="journal-form" class="budget-inline">
+      <label>С даты<input id="journal-from" type="date" min="1900-01-01" max="2200-12-31" required></label>
+      <label>По дату<input id="journal-to" type="date" min="1900-01-01" max="2200-12-31" required></label>
+      <label>Долг<select id="journal-loan"><option value="">Все долги</option></select></label>
+      <button class="button primary" type="submit">Показать платежи</button>
+    </form>
+    <p id="journal-message" class="notice" role="status"></p>
+    <a id="journal-csv" class="button secondary" hidden>Выгрузить отобранные платежи CSV</a>
+    <div id="journal-table" class="table-wrap budget-tool" role="region" aria-label="Общий журнал платежей" tabindex="0" hidden></div>
+    <div id="journal-pages" class="budget-actions" hidden><button id="journal-previous" class="button secondary" type="button">Назад</button><span id="journal-count" role="status"></span><button id="journal-next" class="button secondary" type="button">Далее</button></div>
+  </section>
+  <section class="card budget-card budget-tool" aria-labelledby="annual-title">
+    <h2 id="annual-title">Итоги года</h2>
+    <p class="subtle">Платежи по долгам взяты из истории. Доходы и расходы берутся из раздела «План и факт». Если фактические суммы за месяц ещё не внесены, показан прочерк.</p>
+    <form id="annual-form" class="budget-inline"><label>Год<input id="annual-year" type="number" min="1900" max="2200" required></label><button class="button primary" type="submit">Показать итоги</button></form>
+    <p id="annual-message" class="notice" role="status"></p>
+    <dl id="annual-totals" class="budget-totals" hidden><div><dt>Внесено по долгам</dt><dd id="annual-paid"></dd></div><div><dt>Основной долг</dt><dd id="annual-principal"></dd></div><div><dt>Проценты</dt><dd id="annual-interest"></dd></div></dl>
+    <p class="subtle">На диаграмме зелёным показан основной долг, оранжевым — проценты.</p>
+    <div id="annual-chart" class="annual-chart" aria-label="Погашение по месяцам"></div>
+    <div id="annual-table" class="table-wrap budget-tool" role="region" aria-label="Помесячные итоги" tabindex="0" hidden></div>
+  </section>
+</main></body></html>

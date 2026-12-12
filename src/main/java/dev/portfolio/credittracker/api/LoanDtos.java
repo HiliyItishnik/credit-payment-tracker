@@ -35,7 +35,11 @@ public final class LoanDtos {
         public RecordPayment(UUID requestId, BigDecimal amount) { this(requestId, amount, null); }
     }
     public record LoanSummary(UUID id, String name, BigDecimal principal, BigDecimal balance, BigDecimal annualRate,
-                              DebtType debtType) { }
+                              DebtType debtType, Instant deletedAt) { }
+    public record UpdateDetails(@NotBlank @Size(max = 80) String name, @Size(max = 2000) String notes,
+                                @NotNull @Min(0) Long version) {
+        public UpdateDetails { if (name != null) name = name.strip(); }
+    }
     public record PaymentView(UUID id, int number, LocalDate date, BigDecimal amount, BigDecimal interest,
                               BigDecimal principal, BigDecimal balance, Instant recordedAt, LocalDate paidOn) { }
     public record LoanDetail(UUID id, String name, BigDecimal principal, BigDecimal annualRate,
@@ -44,6 +48,6 @@ public final class LoanDtos {
                              boolean paidOff, LocalDate nextPaymentDate, BigDecimal nextInterest,
                              BigDecimal suggestedPayment, BigDecimal maximumPayment, List<PaymentView> payments,
                              DebtType debtType, BigDecimal creditLimit, BigDecimal availableCredit,
-                             BigDecimal dailyRate, LocalDate interestStartDate) { }
+                             BigDecimal dailyRate, LocalDate interestStartDate, String notes, long version) { }
     public record Forecast(Plan baseline, Plan scenario, BigDecimal interestSaved, int monthsSaved) { }
 }

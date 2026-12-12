@@ -21,6 +21,10 @@
     </div>
     <p id="budget-loading" class="loading" role="status">Загружаем бюджет…</p>
     <p id="budget-error" class="notice error" role="alert" hidden></p>
+    <section id="budget-autosave" class="card budget-card budget-recovery" aria-label="Незавершённый бюджет" hidden>
+      <h2>Незавершённый бюджет</h2><p class="subtle">В этой вкладке остались несохранённые строки. Можно вернуть их в форму, включая незаполненные поля. Если сохранённый бюджет изменился, при записи появится сравнение версий.</p>
+      <div class="budget-actions"><button id="budget-autosave-restore" class="button secondary" type="button">Вернуть незавершённый бюджет</button><button id="budget-autosave-discard" class="button secondary" type="button">Убрать этот черновик</button></div>
+    </section>
     <section id="budget-recovery" class="card budget-card budget-recovery" aria-labelledby="budget-recovery-title" hidden>
       <h2 id="budget-recovery-title">Черновик моих изменений</h2>
       <p id="budget-recovery-message" role="status"></p>
@@ -85,6 +89,22 @@
       <button id="budget-more" class="button secondary" type="button" hidden>Показать ещё месяцы</button>
     </section>
     <div id="budget-tools" hidden>
+      <section class="card budget-card budget-tool" aria-labelledby="portfolio-scenario-title">
+        <h2 id="portfolio-scenario-title">Что изменится в погашении всех долгов?</h2>
+        <p class="subtle">Укажи изменение регулярных доходов и расходов за месяц. Положительное число увеличивает сумму, отрицательное уменьшает. Период включается целиком. Расчёт покажет отдельный сценарий для сравнения с сохранённым бюджетом.</p>
+        <form id="portfolio-scenario-form" class="budget-inline">
+          <label>Изменение дохода, ₽<input id="portfolio-income-change" inputmode="decimal" value="0" required></label>
+          <label>Изменение расходов, ₽<input id="portfolio-expense-change" inputmode="decimal" value="0" required></label>
+          <label>С месяца<input id="portfolio-scenario-from" type="month" max="2200-12" required></label>
+          <label>По месяц включительно<input id="portfolio-scenario-until" type="month" max="2200-12"></label>
+          <label>Стратегия<select id="portfolio-scenario-strategy"><option value="HIGHEST_INTEREST">Сначала дорогие долги</option><option value="SMALLEST_BALANCE">Сначала маленькие долги</option></select></label>
+          <button class="button primary" type="submit">Рассчитать сценарий</button>
+        </form>
+        <p id="scenario-message" class="notice" role="status"></p>
+        <div id="scenario-comparison" class="table-wrap" role="region" aria-label="Сравнение сценария и бюджета" tabindex="0" hidden></div>
+        <dl id="portfolio-scenario-totals" class="budget-totals" hidden><div><dt>Экономия процентов</dt><dd id="portfolio-interest-saved"></dd></div><div><dt>Сокращение срока, месяцев</dt><dd id="portfolio-months-saved"></dd></div></dl>
+        <div id="portfolio-scenario-months" class="table-wrap" role="region" aria-label="План погашения по сценарию" tabindex="0" hidden></div>
+      </section>
       <section class="card budget-card budget-tool" aria-labelledby="payday-title">
         <h2 id="payday-title">До ближайшего поступления</h2>
         <p class="subtle">Введи текущий остаток с учётом уже полученных доходов и оплаченных расходов. План пропускает отмеченные в календаре операции и платежи, внесённые в историю долгов.</p>
@@ -118,10 +138,17 @@
               <option value="all">Все операции</option>
               <option value="pending">Неотмеченные</option>
               <option value="upcoming">Предстоящие неотмеченные</option>
+              <option value="past">Прошедшая дата без отметки</option>
             </select>
           </label>
           <p id="calendar-count" class="subtle" role="status"></p>
         </div>
+        <dl id="calendar-summary" class="budget-totals calendar-totals" hidden>
+          <div><dt>Осталось получить</dt><dd id="calendar-pending-income"></dd></div>
+          <div><dt>Расходы к оплате</dt><dd id="calendar-pending-expenses"></dd></div>
+          <div><dt>Платежи по долгам</dt><dd id="calendar-pending-debts"></dd></div>
+          <div><dt>Прошедшая дата без отметки</dt><dd id="calendar-past-count"></dd></div>
+        </dl>
         <div id="calendar-results" class="table-wrap" tabindex="0" role="region" aria-label="Движение денег по датам" hidden></div>
       </section>
       <section class="card budget-card budget-tool" aria-labelledby="reminders-title">

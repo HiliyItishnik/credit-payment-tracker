@@ -77,10 +77,21 @@ public class BudgetController {
                               Forecast baseline, Forecast adjusted) {}
     public record PrincipalPaid(YearMonth month, BigDecimal amount) {}
     public record DebtOverview(YearMonth month, BigDecimal balance, BigDecimal due, List<PrincipalPaid> principalPaid) {}
+    public record PaymentDue(UUID loanId, String name, LocalDate date, BigDecimal amount) {}
+    public record UpcomingPayments(LocalDate through, List<PaymentDue> overdue, BigDecimal overdueTotal,
+                                   List<PaymentDue> upcoming, BigDecimal upcomingTotal, LocalDate nextIncomeDate,
+                                   BigDecimal shortfall, int undatedExpenses, boolean incompleteDebtSchedule) {}
     public record CalendarMark(@NotNull Boolean completed) {}
     public record CalendarDate(@NotNull LocalDate date) {}
     public record CalendarAmount(@NotNull @DecimalMin("0") @DecimalMax("1000000000")
                                  @Digits(integer = 10, fraction = 2) BigDecimal amount) {}
+    public record Scenario(@NotNull @DecimalMin("-50000000000") @DecimalMax("50000000000")
+                           @Digits(integer = 11, fraction = 2) BigDecimal incomeChange,
+                           @NotNull @DecimalMin("-50000000000") @DecimalMax("50000000000")
+                           @Digits(integer = 11, fraction = 2) BigDecimal expenseChange,
+                           YearMonth fromMonth, YearMonth untilMonth, RepaymentPlanner.Strategy strategy, Long version) {}
+    public record ScenarioResult(RepaymentPlanner.Plan baseline, RepaymentPlanner.Plan scenario,
+                                 BigDecimal interestSaved, Long monthsSaved, long budgetVersion) {}
 
     private final BudgetService service;
 
@@ -97,6 +108,9 @@ public class BudgetController {
     public Overview save(@Valid @RequestBody Budget budget) {
         return service.save(budget);
     }
+
+    @PostMapping("/scenario")
+    public ScenarioResult scenario(@Valid @RequestBody Scenario request) { return service.scenario(request); }
 
     @GetMapping("/calendar/{month}")
     public CashCalendar.Result calendar(@PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
@@ -115,6 +129,11 @@ public class BudgetController {
     @GetMapping("/until-payday")
     public CashCalendar.PaydayPlan untilPayday(@RequestParam BigDecimal balance) {
         return service.untilPayday(balance);
+    }
+
+    @GetMapping("/upcoming-payments")
+    public UpcomingPayments upcomingPayments(@RequestParam(required = false) BigDecimal balance) {
+        return service.upcomingPayments(balance);
     }
 
     @PutMapping("/calendar/{month}/entries/{id}/amount")

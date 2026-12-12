@@ -3,7 +3,9 @@ const $ = (id) => document.getElementById(id);
 const money = (value) => new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB', maximumFractionDigits: 2}).format(value);
 const date = (value) => value ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short', year: 'numeric'}).format(new Date(value + 'T12:00:00')) : '—';
 const todayInput = () => new Intl.DateTimeFormat('sv-SE').format(new Date());
-const state = {id: null, loan: null, forecast: null, forecastError: null, generation: 0, busy: false, tab: 'schedule', attempt: null};
+const state = {id: null, loan: null, loans: [], forecast: null, forecastError: null, generation: 0, busy: false, tab: 'schedule', attempt: null, forecastQuery: ''};
+let upcomingBalance = '';
+let upcomingRequest = 0;
 const debtNames = {LOAN: 'Кредит', CREDIT_CARD: 'Кредитная карта', MICROLOAN: 'Микрозайм'};
 const fieldNames = {name: 'Название', principal: 'Сумма долга', annualRate: 'Годовая ставка', monthlyPayment: 'Плановый платёж', firstPaymentDate: 'Дата первого платежа', amount: 'Сумма платежа', requestId: 'Идентификатор запроса', debtType: 'Тип долга', creditLimit: 'Кредитный лимит', dailyRate: 'Дневная ставка', interestStartDate: 'Начало начисления процентов'};
 
@@ -20,7 +22,7 @@ function showError(id, error) { $(id).textContent = error.message; $(id).hidden 
 function clearError(id) { $(id).hidden = true; $(id).textContent = ''; }
 function setBusy(busy) {
   state.busy = busy;
-  document.querySelectorAll('.mutating, .loan-nav, .open-create, #fill-example').forEach(el => { el.disabled = busy; });
+  document.querySelectorAll('.mutating, .loan-nav, .open-create, .loan-filter, #fill-example').forEach(el => { el.disabled = busy; });
   $('forecast-submit').disabled = busy || Boolean(state.forecastError);
 }
 function decimal(value, allowZero = false, fraction = 2) {
@@ -37,8 +39,112 @@ function decimal(value, allowZero = false, fraction = 2) {
 async function refresh(preferredId = state.id) {
   // A saved mutation makes the previous form stale even if reloading the list fails.
   $('workspace').hidden = true; $('empty').hidden = true; $('loading').hidden = false;
-  const loans = await api('');
-  await refreshDebtOverview();
+  upcomingRequest++;
+  $('upcoming-summary').hidden = true;
+  $('upcoming-payday').textContent = '';
+  $('upcoming-calendar').hidden = true;
+  $('upcoming-message').hidden = false;
+  $('upcoming-message').textContent = 'Обнови сводку кнопкой «Рассчитать до поступления».';
+  state.loans = await api('');
+  await Promise.all([refreshDebtOverview(), refreshUpcomingPayments()]);
+  const loans = renderLoanNavigation();
+  if (!loans.length) {
+    state.id = null; state.loan = null; state.forecast = null; state.forecastError = null;
+    $('loading').hidden = true; $('empty').hidden = state.loans.length !== 0; $('workspace').hidden = true;
+    return;
+  }
+  const id = loans.some(loan => loan.id === preferredId) ? preferredId : loans[0].id;
+  await loadLoan(id);
+}
+
+function renderPaymentsDue(prefix, payments, total) {
+  $(prefix + '-total').textContent = money(total);
+  $(prefix + '-empty').hidden = payments.length > 0;
+  $(prefix + '-list').replaceChildren(...payments.map(payment => {
+    const row = document.createElement('li');
+    const loan = document.createElement('button');
+    loan.type = 'button';
+    loan.className = 'upcoming-loan';
+    loan.textContent = payment.name;
+    loan.addEventListener('click', async () => {
+      if (state.busy) return;
+      await selectLoan(payment.loanId);
+      if (!$('workspace').hidden) $('record-payment-title').focus();
+    });
+    const details = document.createElement('span');
+    details.textContent = date(payment.date) + ' · ' + money(payment.amount);
+    row.append(loan, details);
+    return row;
+  }));
+}
+
+async function refreshUpcomingPayments() {
+  const generation = ++upcomingRequest;
+  $('upcoming-message').textContent = 'Загружаем платежи…';
+  $('upcoming-message').hidden = false;
+  $('upcoming-payday').textContent = '';
+  $('upcoming-calendar').hidden = true;
+  try {
+    const query = upcomingBalance ? '?' + new URLSearchParams({balance: upcomingBalance}) : '';
+    const summary = await requestJson('/api/budget/upcoming-payments' + query);
+    if (generation !== upcomingRequest) return;
+    renderPaymentsDue('overdue', summary.overdue, summary.overdueTotal);
+    renderPaymentsDue('upcoming', summary.upcoming, summary.upcomingTotal);
+    $('upcoming-through').textContent = 'По ' + date(summary.through) + ' включительно';
+    $('upcoming-summary').hidden = false;
+    $('upcoming-message').hidden = true;
+    const calendar = $('upcoming-calendar');
+    calendar.hidden = !summary.nextIncomeDate;
+    if (summary.nextIncomeDate) {
+      calendar.href = '/budget.html?' + new URLSearchParams({date: summary.nextIncomeDate}) + '#calendar-title';
+    }
+    let message;
+    if (!summary.nextIncomeDate) {
+      message = 'В бюджете нет ближайшего поступления с датой.';
+    } else if (summary.incompleteDebtSchedule) {
+      message = 'Поступление ' + date(summary.nextIncomeDate) + ' за пределами расчёта.';
+    } else if (summary.shortfall == null) {
+      message = 'Следующее поступление ' + date(summary.nextIncomeDate) + '. Укажи текущий остаток для расчёта дефицита.';
+    } else {
+      message = 'До поступления ' + date(summary.nextIncomeDate) + (summary.shortfall > 0
+        ? ' не хватает ' + money(summary.shortfall) + '.'
+        : ' дефицита по учтённым платежам и расходам нет.');
+      if (summary.undatedExpenses) message += ' Расходы без даты не учтены.';
+    }
+    $('upcoming-payday').textContent = message;
+  } catch (error) {
+    if (generation !== upcomingRequest) return;
+    $('upcoming-message').textContent = 'Не удалось обновить ближайшие платежи. ' + error.message;
+    $('upcoming-payday').textContent = '';
+  }
+}
+
+$('upcoming-balance-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (state.busy) return;
+  const balance = $('upcoming-balance').value.trim().replace(',', '.');
+  if (balance && (!/^\d+(?:\.\d{1,2})?$/.test(balance) || Number(balance) > 5e10)) {
+    $('upcoming-payday').textContent = 'Укажи сумму от 0 до 50 млрд ₽ с точностью до копеек.';
+    return;
+  }
+  upcomingBalance = balance;
+  await refreshUpcomingPayments();
+});
+
+function filteredLoans(loans, search, status, type, sort) {
+  const query = search.trim().toLocaleLowerCase('ru-RU');
+  const filtered = loans.filter(loan => loan.name.toLocaleLowerCase('ru-RU').includes(query)
+    && (status === 'all' || (status === 'paid' ? Number(loan.balance) === 0 : Number(loan.balance) > 0))
+    && (type === 'all' || loan.debtType === type));
+  if (sort === 'name') filtered.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  if (sort === 'balance-desc') filtered.sort((a, b) => Number(b.balance) - Number(a.balance));
+  if (sort === 'balance-asc') filtered.sort((a, b) => Number(a.balance) - Number(b.balance));
+  return filtered;
+}
+
+function renderLoanNavigation() {
+  const loans = filteredLoans(state.loans, $('loan-search').value, $('loan-filter-status').value,
+    $('loan-filter-type').value, $('loan-sort').value);
   const nav = $('loan-list');
   nav.replaceChildren();
   for (const loan of loans) {
@@ -48,16 +154,21 @@ async function refresh(preferredId = state.id) {
     const balance = document.createElement('small'); balance.textContent = Number(loan.balance) === 0 ? 'Погашен ✓' : money(loan.balance);
     const type = document.createElement('small'); type.textContent = debtNames[loan.debtType] || debtNames.LOAN;
     button.append(name, type, balance); button.disabled = state.busy;
+    button.classList.toggle('active', loan.id === state.id);
+    if (loan.id === state.id) button.setAttribute('aria-current', 'true');
     button.addEventListener('click', () => selectLoan(loan.id));
     nav.append(button);
   }
-  if (!loans.length) {
-    state.id = null; state.loan = null; state.forecast = null; state.forecastError = null;
-    $('loading').hidden = true; $('empty').hidden = false; $('workspace').hidden = true;
-    return;
-  }
-  const id = loans.some(loan => loan.id === preferredId) ? preferredId : loans[0].id;
-  await loadLoan(id);
+  const selected = loans.some(loan => loan.id === state.id);
+  $('workspace').hidden = !selected || !state.loan;
+  $('loan-filter-message').textContent = !loans.length && state.loans.length ? 'По фильтрам долгов нет.'
+    : !selected && loans.length ? 'Выбери долг в списке.' : '';
+  $('loan-filter-count').textContent = loans.length + ' из ' + state.loans.length;
+  return loans;
+}
+
+for (const id of ['loan-search', 'loan-filter-status', 'loan-filter-type', 'loan-sort']) {
+  $(id).addEventListener(id === 'loan-search' ? 'input' : 'change', renderLoanNavigation);
 }
 
 async function refreshDebtOverview() {
@@ -97,6 +208,7 @@ async function loadLoan(id) {
   if (generation !== state.generation) return;
   state.loan = loan; state.forecast = forecast;
   state.forecastError = forecastError;
+  state.forecastQuery = '';
   $('extra-monthly').value = '0'; $('one-time-extra').value = '0';
   ['global-error', 'payment-error', 'forecast-error', 'history-error'].forEach(clearError);
   document.querySelectorAll('.loan-nav').forEach(button => {
@@ -104,7 +216,7 @@ async function loadLoan(id) {
     if (button.dataset.id === id) button.setAttribute('aria-current', 'true');
     else button.removeAttribute('aria-current');
   });
-  render(); $('loading').hidden = true; $('workspace').hidden = false;
+  render(); $('loading').hidden = true; $('workspace').hidden = false; $('loan-filter-message').textContent = '';
 }
 
 async function selectLoan(id) {
@@ -117,6 +229,10 @@ async function selectLoan(id) {
 function render() {
   const loan = state.loan;
   $('loan-name').textContent = loan.name;
+  $('loan-notes').textContent = loan.notes || '';
+  $('loan-notes').hidden = !loan.notes;
+  $('history-csv').href = '/api/loans/' + loan.id + '/history.csv';
+  $('schedule-csv').href = '/api/loans/' + loan.id + '/schedule.csv';
   const microloan = loan.debtType === 'MICROLOAN';
   const rate = Number(microloan ? loan.dailyRate : loan.annualRate).toLocaleString('ru-RU', {maximumFractionDigits: 4});
   $('loan-terms').textContent = (debtNames[loan.debtType] || debtNames.LOAN) + ' · ' + rate + (microloan ? '% в день' : '% годовых') + ' · плановый платёж ' + money(loan.monthlyPayment);
@@ -135,6 +251,7 @@ function render() {
   $('progress').style.width = percent + '%';
   $('progress-text').textContent = 'Погашено ' + percent.toLocaleString('ru-RU', {maximumFractionDigits: 1}) + '%';
   const baseline = state.forecast?.baseline;
+  $('schedule-csv').hidden = !baseline;
   $('months-left').textContent = baseline ? baseline.months + (microloan ? ' плат.' : ' мес.') : '—';
   $('payoff-date').textContent = baseline ? (loan.paidOff ? 'Закрыт ' : 'По графику — ') + date(baseline.payoffDate) : 'Нет графика';
   $('payment-form').hidden = loan.paidOff; $('paid-off-message').hidden = !loan.paidOff;
@@ -187,6 +304,7 @@ function renderTable(id, rows, history) {
 }
 
 function renderForecast() {
+  $('scenario-csv').href = '/api/loans/' + state.id + '/schedule.csv' + (state.forecastQuery ? '?' + state.forecastQuery : '');
   const forecast = state.forecast;
   $('interest-saved').textContent = money(forecast.interestSaved);
   $('months-saved').textContent = forecast.monthsSaved + (state.loan.debtType === 'MICROLOAN' ? ' плат.' : ' мес.');
@@ -325,7 +443,7 @@ $('forecast-form').addEventListener('submit', async event => {
     const params = new URLSearchParams({extraMonthly: decimal($('extra-monthly').value, true), oneTimeExtra: decimal($('one-time-extra').value, true)});
     const generation = state.generation;
     const forecast = await api('/' + state.id + '/forecast?' + params);
-    if (generation === state.generation) { state.forecast = forecast; renderForecast(); }
+    if (generation === state.generation) { state.forecast = forecast; state.forecastQuery = params.toString(); renderForecast(); }
   } catch (error) { showError('forecast-error', error); }
   finally { setBusy(false); }
 });
@@ -343,19 +461,86 @@ $('undo-payment').addEventListener('click', async () => {
   finally { setBusy(false); }
 });
 
-$('delete-loan').addEventListener('click', async () => {
+let pendingDeletion = null;
+$('delete-loan').addEventListener('click', () => {
   if (state.busy || !state.loan) return;
-  const {id, name} = state.loan;
-  if (!confirm('Удалить «' + name + '» и всю его историю платежей? Восстановить запись нельзя.')) return;
+  pendingDeletion = {id: state.id, name: state.loan.name};
+  $('delete-description').textContent = 'Переместить «' + pendingDeletion.name + '» в корзину? Долг и платежи можно будет восстановить.';
+  clearError('delete-error');
+  $('delete-dialog').showModal();
+});
+$('delete-cancel').addEventListener('click', () => $('delete-dialog').close());
+$('delete-dialog').addEventListener('close', () => { pendingDeletion = null; });
+$('delete-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (state.busy || !pendingDeletion) return;
+  const {id} = pendingDeletion;
   clearError('global-error'); setBusy(true);
   try {
     await api('/' + id, {method: 'DELETE'});
+    $('delete-dialog').close();
     if (state.attempt?.id === id) state.attempt = null;
     try { await refresh(); }
     catch (error) { showError('global-error', new Error('Долг удалён. ' + error.message)); $('loading').hidden = true; }
-  } catch (error) { showError('global-error', error); }
+  } catch (error) { showError($('delete-dialog').open ? 'delete-error' : 'global-error', error); }
   finally { setBusy(false); }
 });
+
+let editingLoanId;
+let editingVersion;
+$('edit-loan').addEventListener('click', () => {
+  editingLoanId = state.id;
+  editingVersion = state.loan.version;
+  $('edit-name').value = state.loan.name;
+  $('edit-notes').value = state.loan.notes || '';
+  clearError('edit-error');
+  $('edit-dialog').showModal();
+});
+$('close-edit').addEventListener('click', () => $('edit-dialog').close());
+$('edit-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (state.busy) return;
+  setBusy(true); clearError('edit-error');
+  try {
+    await api('/' + editingLoanId + '/details', {method: 'PUT', body: JSON.stringify({
+      name: $('edit-name').value.trim(), notes: $('edit-notes').value.trim(), version: editingVersion
+    })});
+    $('edit-dialog').close();
+    await refresh(editingLoanId);
+  } catch (error) { showError($('edit-dialog').open ? 'edit-error' : 'global-error', error); }
+  finally { setBusy(false); }
+});
+
+$('open-trash').addEventListener('click', async () => {
+  $('trash-dialog').showModal();
+  $('trash-list').replaceChildren();
+  clearError('trash-error'); setBusy(true);
+  try {
+    const records = await api('/trash');
+    if (!records.length) $('trash-list').textContent = 'Корзина пуста.';
+    for (const loan of records) {
+      const row = document.createElement('div'); row.className = 'trash-row';
+      const title = document.createElement('p'); title.textContent = loan.name + ' · ' + money(loan.balance);
+      const restore = document.createElement('button'); restore.type = 'button';
+      restore.className = 'button secondary mutating'; restore.textContent = 'Восстановить';
+      restore.setAttribute('aria-label', 'Восстановить · ' + loan.name);
+      restore.addEventListener('click', async () => {
+        if (state.busy) return;
+        setBusy(true);
+        try {
+          await api('/' + loan.id + '/restore', {method: 'POST'});
+          $('trash-dialog').close();
+          $('loan-search').value = ''; $('loan-filter-status').value = $('loan-filter-type').value = 'all';
+          await refresh(loan.id);
+        } catch (error) { showError($('trash-dialog').open ? 'trash-error' : 'global-error', error); }
+        finally { setBusy(false); }
+      });
+      row.append(title, restore); $('trash-list').append(row);
+    }
+  } catch (error) { showError('trash-error', error); }
+  finally { setBusy(false); }
+});
+$('close-trash').addEventListener('click', () => $('trash-dialog').close());
 
 async function start() {
   setBusy(true);

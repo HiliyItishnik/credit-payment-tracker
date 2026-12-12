@@ -18,9 +18,44 @@
     <div class="sidebar-bottom"><span class="status-dot"></span> Локальный трекер<p>Маленькие шаги.<br>Большая свобода.</p><a href="/model.html">Как устроен расчёт ↗</a></div>
   </aside>
   <main id="main" class="main">
-    <header class="topbar"><span>Личные финансы <span class="separator">/</span> Долги</span><div class="header-actions"><a class="button secondary" href="/backup.html">Резервная копия</a><a class="button secondary" href="/budget.html">Бюджет и план</a></div></header>
+    <header class="topbar"><span>Личные финансы <span class="separator">/</span> Долги</span><div class="header-actions"><a class="button secondary" href="/reports.html">Журнал и отчёты</a><button id="open-trash" class="button secondary mutating" type="button">Корзина</button><a class="button secondary" href="/backup.html">Резервная копия</a><a class="button secondary" href="/budget.html">Бюджет и план</a></div></header>
     <div class="page-heading"><div><p class="eyebrow">ПЛАН НА ФИНАНСОВУЮ СВОБОДУ</p><h1>Долги под контролем</h1><p class="subtle">Каждый платёж приближает к цели.</p></div><button class="button primary open-create" type="button">＋ Добавить долг</button></div>
     <p id="global-error" class="notice error" role="alert" hidden></p>
+    <section class="card upcoming-payments" aria-labelledby="upcoming-title">
+      <h2 id="upcoming-title">Ближайшие платежи</h2>
+      <p id="upcoming-message" class="subtle" role="status">Загружаем платежи…</p>
+      <div id="upcoming-summary" class="upcoming-grid" hidden>
+        <div>
+          <h3>Просрочено <strong id="overdue-total"></strong></h3>
+          <p class="subtle">Первый неоплаченный платёж по каждому долгу</p>
+          <ul id="overdue-list" class="upcoming-list"></ul>
+          <p id="overdue-empty" class="subtle" hidden>Просроченных платежей нет.</p>
+        </div>
+        <div>
+          <h3>На ближайшие 7 дней <strong id="upcoming-total"></strong></h3>
+          <p id="upcoming-through" class="subtle"></p>
+          <ul id="upcoming-list" class="upcoming-list"></ul>
+          <p id="upcoming-empty" class="subtle" hidden>Платежей по долгам нет.</p>
+        </div>
+      </div>
+      <form id="upcoming-balance-form" class="upcoming-balance-form">
+        <label for="upcoming-balance">Текущий остаток, ₽
+          <input id="upcoming-balance" inputmode="decimal" autocomplete="off" aria-describedby="upcoming-payday">
+        </label>
+        <button class="button secondary mutating" type="submit">Рассчитать до поступления</button>
+      </form>
+      <div class="upcoming-payday">
+        <p id="upcoming-payday" role="status"></p>
+        <a id="upcoming-calendar" hidden>Открыть день в календаре</a>
+      </div>
+    </section>
+    <section class="card loan-filters" aria-label="Поиск и фильтры долгов">
+      <label>Поиск по названию<input id="loan-search" class="loan-filter" type="search" placeholder="Название долга"></label>
+      <label>Статус<select id="loan-filter-status" class="loan-filter"><option value="all">Все</option><option value="active">Активные</option><option value="paid">Погашенные</option></select></label>
+      <label>Тип<select id="loan-filter-type" class="loan-filter"><option value="all">Все типы</option><option value="LOAN">Кредиты</option><option value="CREDIT_CARD">Карты</option><option value="MICROLOAN">Микрозаймы</option></select></label>
+      <label>Сортировка<select id="loan-sort" class="loan-filter"><option value="created">По добавлению</option><option value="name">По названию</option><option value="balance-desc">Сначала большой остаток</option><option value="balance-asc">Сначала маленький остаток</option></select></label>
+      <p id="loan-filter-count" class="subtle" role="status"></p><p id="loan-filter-message" class="subtle" role="status"></p>
+    </section>
     <section id="debt-overview" class="card debt-overview" aria-labelledby="debt-overview-title" hidden>
       <h2 id="debt-overview-title">Все долги</h2>
       <dl class="debt-overview-totals">
@@ -39,9 +74,11 @@
         <div><h2 id="loan-name"></h2><p id="loan-terms" class="subtle"></p></div>
         <div class="loan-actions">
           <span id="loan-status" class="pill"></span>
+          <button id="edit-loan" class="button secondary mutating" type="button">Название и заметки</button>
           <button id="delete-loan" class="button danger mutating" type="button">Удалить долг</button>
         </div>
       </div>
+      <p id="loan-notes" class="loan-notes" hidden></p>
       <p id="card-info" class="summary-chip" hidden></p><p id="debt-model-note" class="subtle debt-model-note"></p>
       <div class="metrics">
         <article class="metric metric-dark"><p>Осталось погасить</p><strong id="balance"></strong><div class="progress-track"><span id="progress"></span></div><small id="progress-text"></small></article>
@@ -51,7 +88,7 @@
       </div>
       <div class="overview">
         <article class="card chart-card"><div class="card-heading"><div><p class="eyebrow">ТВОЙ ПРОГРЕСС</p><h3>Остаток долга со временем</h3></div><span class="tiny-label">₽</span></div><div id="chart" class="chart"></div><div class="chart-legend"><span><i class="legend-dot base"></i>Обычный график</span><span id="scenario-legend" hidden><i class="legend-dot extra"></i>С досрочным погашением</span></div></article>
-        <article class="card payment-card"><div class="card-heading"><div><p class="eyebrow">ЕЩЁ ОДИН ШАГ</p><h3>Записать платёж</h3></div><span class="round-icon" aria-hidden="true">↗</span></div>
+        <article class="card payment-card"><div class="card-heading"><div><p class="eyebrow">ЕЩЁ ОДИН ШАГ</p><h3 id="record-payment-title" tabindex="-1">Записать платёж</h3></div><span class="round-icon" aria-hidden="true">↗</span></div>
           <p id="payment-period" class="subtle"></p>
           <form id="payment-form"><label for="payment-amount">Сумма за расчётный месяц, ₽</label><input id="payment-amount" name="amount" inputmode="decimal" required autocomplete="off"><p id="payment-hint" class="field-hint"></p><label for="payment-date">Дата оплаты</label><input id="payment-date" name="paidOn" type="date" min="1900-01-01" aria-describedby="payment-date-hint"><p id="payment-date-hint" class="field-hint">Пустое поле означает сегодня. Дата оплаты используется в бюджете и календаре.</p><button class="button primary full mutating" type="submit">Сохранить платёж</button><p id="payment-error" class="form-error" role="alert" hidden></p></form>
           <p id="paid-off-message" class="success-message" hidden>Готово! Долг погашен.<br>Все платежи сохранены в истории.</p>
@@ -59,6 +96,7 @@
         </article>
       </div>
       <section class="card details-card">
+        <div class="csv-actions"><a id="schedule-csv" class="button secondary">График CSV</a><a id="history-csv" class="button secondary">История CSV</a></div>
         <div class="tabs" role="tablist" aria-label="Данные кредита">
           <button id="tab-schedule" role="tab" aria-selected="true" aria-controls="panel-schedule" data-tab="schedule">График платежей</button>
           <button id="tab-history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1" data-tab="history">История <span id="history-count">0</span></button>
@@ -70,6 +108,7 @@
           <form id="forecast-form" class="forecast-form"><div><label for="extra-monthly">Дополнительно каждый месяц, ₽</label><input id="extra-monthly" inputmode="decimal" value="0" required></div><div><label for="one-time-extra">Разово к следующему платежу, ₽</label><input id="one-time-extra" inputmode="decimal" value="0" required></div><button id="forecast-submit" class="button primary mutating" type="submit">Сравнить варианты</button></form><p id="forecast-error" class="form-error" role="alert" hidden></p>
           <div class="scenario-metrics"><div><span>Экономия на будущих процентах</span><strong id="interest-saved"></strong></div><div><span>Сокращение срока</span><strong id="months-saved"></strong></div><div><span>Последний платёж</span><strong id="scenario-date"></strong></div></div>
           <details class="scenario-details"><summary>Посмотреть график с досрочным погашением</summary><div id="scenario-table"></div></details>
+          <a id="scenario-csv" class="button secondary">Сценарий CSV</a>
         </div>
       </section>
     </section>
@@ -85,5 +124,18 @@
     <label id="new-date-label" for="new-date">Дата первого платежа</label><input id="new-date" name="firstPaymentDate" type="date" min="1900-01-01" max="2200-12-31" required><p class="field-hint">Дальше — тот же день месяца или последний день короткого месяца.</p>
     <p id="create-error" class="form-error" role="alert" hidden></p><div class="dialog-actions"><button id="fill-example" class="button secondary" type="button">Подставить пример</button><button class="button primary mutating" type="submit">Добавить долг</button></div>
   </form></dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-title"><form id="delete-form">
+    <h2 id="delete-title">Переместить долг в корзину?</h2><p id="delete-description" class="subtle"></p>
+    <p id="delete-error" class="form-error" role="alert" hidden></p>
+    <div class="dialog-actions"><button id="delete-cancel" class="button secondary" type="button">Отмена</button><button class="button danger mutating" type="submit">Переместить в корзину</button></div>
+  </form></dialog>
+  <dialog id="edit-dialog" aria-labelledby="edit-title"><form id="edit-form">
+    <div class="dialog-heading"><h2 id="edit-title">Название и заметки</h2><button id="close-edit" class="close-button" type="button" aria-label="Закрыть редактирование">×</button></div>
+    <label>Название<input id="edit-name" maxlength="80" required></label>
+    <label>Заметки<textarea id="edit-notes" maxlength="2000" rows="5" placeholder="Банк, номер договора, важные условия"></textarea></label>
+    <p id="edit-error" class="form-error" role="alert" hidden></p>
+    <div class="dialog-actions"><button class="button primary mutating" type="submit">Сохранить сведения</button></div>
+  </form></dialog>
+  <dialog id="trash-dialog" aria-labelledby="trash-title"><div class="dialog-heading"><h2 id="trash-title">Корзина долгов</h2><button id="close-trash" class="close-button" type="button" aria-label="Закрыть корзину">×</button></div><div id="trash-list"></div><p id="trash-error" class="form-error" role="alert" hidden></p></dialog>
 </body>
 </html>

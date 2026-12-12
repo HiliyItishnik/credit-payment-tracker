@@ -44,6 +44,7 @@ jobs:
           node --check src/main/resources/static/budget.js
           node --check src/main/resources/static/request.js
           node --check src/main/resources/static/backup.js
+          node --check src/main/resources/static/reports.js
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20

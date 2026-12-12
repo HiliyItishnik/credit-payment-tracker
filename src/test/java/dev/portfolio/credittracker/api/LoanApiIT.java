@@ -260,6 +260,45 @@ class LoanApiIT {
                 .andExpect(jsonPath("$.extra").doesNotExist());
     }
 
+    @Test void upcomingPaymentsUseOriginalOverdueDateAndRefreshAfterPayment() throws Exception {
+        LocalDate today = LocalDate.now();
+        LocalDate overdue = today.minusMonths(2);
+        String loan = """
+                {"name":"Кредит","principal":1000,"annualRate":0,"monthlyPayment":1000,"firstPaymentDate":"%s"}
+                """;
+        String overdueId = createDebt(loan.formatted(overdue));
+        String upcomingId = createDebt(loan.formatted(today.plusDays(6)));
+        createDebt(loan.formatted(today.plusDays(7)));
+        String budget = """
+                {"incomes":[],"expenses":[],"oneOffs":[
+                    {"name":"Расход","amount":300,"date":"%s","direction":"EXPENSE"},
+                    {"name":"Доход","amount":5000,"date":"%s","direction":"INCOME"}]}
+                """.formatted(today, today.plusDays(2));
+        mvc.perform(put("/api/budget").contentType(APPLICATION_JSON).content(budget)).andExpect(status().isOk());
+
+        mvc.perform(get("/api/budget/upcoming-payments"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shortfall").doesNotExist());
+        mvc.perform(get("/api/budget/upcoming-payments").param("balance", "200"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.through").value(today.plusDays(6).toString()))
+                .andExpect(jsonPath("$.overdue.length()").value(1))
+                .andExpect(jsonPath("$.overdue[0].loanId").value(overdueId))
+                .andExpect(jsonPath("$.overdue[0].date").value(overdue.toString()))
+                .andExpect(jsonPath("$.overdueTotal").value(1000))
+                .andExpect(jsonPath("$.upcoming.length()").value(1))
+                .andExpect(jsonPath("$.upcoming[0].loanId").value(upcomingId))
+                .andExpect(jsonPath("$.upcomingTotal").value(1000))
+                .andExpect(jsonPath("$.nextIncomeDate").value(today.plusDays(2).toString()))
+                .andExpect(jsonPath("$.shortfall").value(1100));
+
+        savedPayment(overdueId, "1000");
+        mvc.perform(get("/api/budget/upcoming-payments").param("balance", "200"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.overdue").isEmpty())
+                .andExpect(jsonPath("$.shortfall").value(100));
+    }
+
     @Test void staleBudgetSaveIsRejectedWithoutLosingDataOrCalendarMarks() throws Exception {
         String initial = mvc.perform(get("/api/budget")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.budget.version").value(0))
@@ -649,7 +688,7 @@ class LoanApiIT {
         mvc.perform(post("/api/loans").contentType(APPLICATION_JSON).content("{broken"))
                 .andExpect(status().isBadRequest()).andExpect(content().contentTypeCompatibleWith("application/problem+json"));
     }
-    @Test void deletingDebtRemovesOnlyItsPaymentHistoryAndCanBeRetried() throws Exception {
+    @Test void deletingDebtMovesItsHistoryToTrashAndCanBeRestored() throws Exception {
         String deleted = createDebt(CARD), kept = createLoan();
         savedPayment(deleted, "5000");
         savedPayment(deleted, "5000");
@@ -660,7 +699,13 @@ class LoanApiIT {
         mvc.perform(get("/api/loans")).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(kept));
         mvc.perform(get("/api/loans/" + kept)).andExpect(jsonPath("$.payments.length()").value(1));
-        assertEquals(1, countPayments());
+        assertEquals(3, countPayments());
+        mvc.perform(get("/api/loans/trash")).andExpect(jsonPath("$[0].id").value(deleted));
+        pay(deleted, UUID.randomUUID(), "5000").andExpect(status().isNotFound());
+        mvc.perform(post("/api/loans/" + deleted + "/restore")).andExpect(status().isNoContent());
+        mvc.perform(post("/api/loans/" + deleted + "/restore")).andExpect(status().isNoContent());
+        mvc.perform(get("/api/loans/" + deleted)).andExpect(jsonPath("$.payments.length()").value(2));
+        mvc.perform(get("/api/loans/trash")).andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test void loadingManyLoansUsesABoundedNumberOfQueries() throws Exception {
@@ -824,6 +869,92 @@ class LoanApiIT {
                 .andExpect(status().isOk());
         mvc.perform(put("/api/budget").contentType(APPLICATION_JSON).content("{\"version\":1,\"incomes\":[],\"expenses\":[]}"))
                 .andExpect(status().isConflict());
+    }
+
+    @Test void detailsAreEditableWithVersionChecksAndFinancialHistoryIsPreserved() throws Exception {
+        String id = createLoan(); savedPayment(id, "10000");
+        String path = "/api/loans/" + id;
+        mvc.perform(put(path + "/details").contentType(APPLICATION_JSON)
+                .content("{\"name\":\"Новый банк\",\"notes\":\"Договор 123\",\"version\":0}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Новый банк"))
+                .andExpect(jsonPath("$.notes").value("Договор 123")).andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.balance").value(91000)).andExpect(jsonPath("$.payments.length()").value(1));
+        mvc.perform(put(path + "/details").contentType(APPLICATION_JSON)
+                .content("{\"name\":\"Устаревшее имя\",\"version\":0}")).andExpect(status().isConflict());
+        mvc.perform(get(path)).andExpect(jsonPath("$.notes").value("Договор 123"));
+        mvc.perform(delete(path)).andExpect(status().isNoContent());
+        var source = backups.export();
+        backups.restore(new BackupService.Restore(source, backups.preview(source).currentChecksum()));
+        mvc.perform(get(path)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/loans/trash")).andExpect(jsonPath("$[0].balance").value(91000));
+        mvc.perform(post(path + "/restore")).andExpect(status().isNoContent());
+        mvc.perform(get(path)).andExpect(jsonPath("$.notes").value("Договор 123"))
+                .andExpect(jsonPath("$.payments.length()").value(1));
+    }
+
+    @Test void reportsPaginateFilterUsePaymentDatesAndExportSafeCsv() throws Exception {
+        String first = createDebt(LOAN.replace("Кредит на ремонт", "=SUM(1;2)")), second = createLoan();
+        savedPayment(first, "10000"); savedPayment(second, "10000");
+        LocalDate today = LocalDate.now();
+        String firstId = JsonPath.read(mvc.perform(get("/api/reports/payments").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.rows.length()").value(1)).andReturn().getResponse().getContentAsString(), "$.rows[0].id");
+        String nextId = JsonPath.read(mvc.perform(get("/api/reports/payments").param("size", "1").param("page", "1"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.rows[0].id");
+        assertNotEquals(firstId, nextId);
+        mvc.perform(get("/api/reports/payments").param("loanId", first).param("from", today.toString()).param("to", today.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
+        String csv = mvc.perform(get("/api/reports/payments.csv")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(csv.contains("'=SUM(1;2)"));
+        mvc.perform(get("/api/loans/" + first + "/schedule.csv")).andExpect(status().isOk());
+        mvc.perform(get("/api/loans/" + first + "/history.csv")).andExpect(status().isOk());
+        mvc.perform(put("/api/budget/months/" + YearMonth.now()).contentType(APPLICATION_JSON)
+                .content("{\"income\":50000,\"expenses\":10000}")).andExpect(status().isOk());
+        mvc.perform(get("/api/reports/months/" + today.getYear())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(12))
+                .andExpect(jsonPath("$[?(@.month == '%s')].principal".formatted(YearMonth.now())).value(18000.0));
+        mvc.perform(delete("/api/loans/" + first)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/reports/payments")).andExpect(jsonPath("$.total").value(1));
+    }
+
+    @Test void portfolioScenariosRespectPeriodsAndDoNotChangeTheBudget() throws Exception {
+        YearMonth month = YearMonth.now();
+        createDebt("""
+                {"name":"Долг","principal":12000,"annualRate":0,"monthlyPayment":1000,"firstPaymentDate":"%s"}
+                """.formatted(month.atDay(1)));
+        mvc.perform(put("/api/budget").contentType(APPLICATION_JSON)
+                .content("{\"incomes\":[{\"name\":\"Зарплата\",\"amount\":2000}],\"expenses\":[{\"name\":\"Еда\",\"amount\":500}]}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/budget/scenario").contentType(APPLICATION_JSON)
+                .content("{\"incomeChange\":500,\"expenseChange\":0,\"version\":1}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.monthsSaved").value(2))
+                .andExpect(jsonPath("$.scenario.income").value(2500));
+        mvc.perform(post("/api/budget/scenario").contentType(APPLICATION_JSON)
+                .content("{\"incomeChange\":500,\"expenseChange\":0,\"fromMonth\":\"" + month.plusMonths(1) + "\",\"untilMonth\":\"" + month.plusMonths(1) + "\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.scenario.months[0].total").value(1500))
+                .andExpect(jsonPath("$.scenario.months[1].total").value(2000))
+                .andExpect(jsonPath("$.scenario.months[2].total").value(1500));
+        mvc.perform(post("/api/budget/scenario").contentType(APPLICATION_JSON)
+                .content("{\"incomeChange\":-3000,\"expenseChange\":0}")).andExpect(status().isUnprocessableContent());
+        mvc.perform(get("/api/budget")).andExpect(jsonPath("$.budget.version").value(1))
+                .andExpect(jsonPath("$.plan.income").value(2000));
+        assertEquals(0, countPayments());
+    }
+
+    @Test void oldBackupFormatStillRestoresIntoTheNewSchema() throws Exception {
+        String source;
+        try (var input = getClass().getResourceAsStream("/backup-v1.json")) {
+            source = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        var backup = json.readValue(source, BackupService.Backup.class);
+        String checksum = backups.preview(backup).currentChecksum();
+        mvc.perform(post("/api/backup/restore").contentType(APPLICATION_JSON)
+                .content(json.writeValueAsString(new BackupService.Restore(backup, checksum))))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/loans/a671029d-d4ef-47f1-802c-39afadf74087"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.balance").value(123))
+                .andExpect(jsonPath("$.notes").doesNotExist());
     }
 
     @Test void keepsHistoriesOfDifferentLoansSeparate() throws Exception {

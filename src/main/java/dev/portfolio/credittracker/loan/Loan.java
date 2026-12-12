@@ -32,6 +32,11 @@ public class Loan {
     private LocalDate firstPaymentDate;
     @Column(nullable = false)
     private Instant createdAt;
+    @Column(length = 2000)
+    private String notes;
+    private Instant deletedAt;
+    @Version
+    private long version;
 
     protected Loan() { }
 
@@ -61,4 +66,10 @@ public class Loan {
     public BigDecimal getAnnualRate() { return annualRate; }
     public BigDecimal getMonthlyPayment() { return monthlyPayment; }
     public LocalDate getFirstPaymentDate() { return firstPaymentDate; }
+    public String getNotes() { return notes; }
+    public Instant getDeletedAt() { return deletedAt; }
+    public long getVersion() { return version; }
+    public void updateDetails(String name, String notes) { this.name = name; this.notes = notes; }
+    public void moveToTrash() { deletedAt = Instant.now(); }
+    public void restore() { deletedAt = null; }
 }

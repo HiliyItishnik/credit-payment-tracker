@@ -23,4 +23,27 @@ select{font:inherit;width:100%;background:#fff;border:1px solid #dce2d5;border-r
 .debt-overview-totals div{background:#f1f6e7;border-radius:10px;padding:12px}
 .debt-overview-totals dt{color:var(--muted);font-size:12px}
 .debt-overview-totals dd{font-weight:650;margin:6px 0 0;overflow-wrap:anywhere}
+.upcoming-payments{padding:20px;margin-bottom:22px}
+.upcoming-payments h2{margin-bottom:14px}
+.upcoming-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.upcoming-grid>div{background:#f1f6e7;border-radius:10px;padding:14px;min-width:0}
+.upcoming-grid>div:first-child{background:#fcf0ea}
+.upcoming-grid h3{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:15px;margin-bottom:6px}
+.upcoming-list{list-style:none;padding:0;margin:0}
+.upcoming-list li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px;padding:7px 0}
+.upcoming-list li+li{border-top:1px solid var(--line)}
+.upcoming-list span{font-size:12px;color:var(--muted)}
+.upcoming-loan{background:none;border:0;padding:0;color:var(--ink);font:inherit;text-decoration:underline;text-underline-offset:3px;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.upcoming-balance-form{display:flex;align-items:end;flex-wrap:wrap;gap:8px 12px;margin-top:16px}
+.upcoming-balance-form label{margin:0;width:min(100%,220px)}
+.upcoming-balance-form input{margin-top:5px}
+.upcoming-payday{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;font-size:13px;margin-top:10px}
+.upcoming-payday a{text-underline-offset:3px}
 .header-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.loan-filters{display:flex;align-items:end;flex-wrap:wrap;gap:12px;padding:18px;margin-bottom:20px}
+.loan-filters label{flex:1;min-width:140px;margin:0}
+.loan-filters input,.loan-filters select{margin-top:6px}
+.loan-notes{white-space:pre-wrap;background:#eef3e8;border-radius:10px;padding:14px;margin-bottom:18px}
+.csv-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.trash-row{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:14px 0;border-bottom:1px solid var(--line)}
+textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:12px;resize:vertical;margin-top:6px}
