@@ -31,8 +31,8 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Unit tests, migrations and API integration tests
-        run: mvn -B --no-transfer-progress -Pintegration clean verify
+      - name: Unit tests, migrations, API and Chrome end-to-end tests
+        run: mvn -B --no-transfer-progress -Pintegration,e2e clean verify
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
