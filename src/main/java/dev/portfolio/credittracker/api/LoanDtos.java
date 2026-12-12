@@ -1,6 +1,7 @@
 package dev.portfolio.credittracker.api;
 
 import dev.portfolio.credittracker.domain.AmortizationCalculator.Plan;
+import dev.portfolio.credittracker.domain.AmortizationCalculator.Split;
 import dev.portfolio.credittracker.loan.DebtType;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
@@ -42,12 +43,20 @@ public final class LoanDtos {
     }
     public record PaymentView(UUID id, int number, LocalDate date, BigDecimal amount, BigDecimal interest,
                               BigDecimal principal, BigDecimal balance, Instant recordedAt, LocalDate paidOn) { }
+    public record CorrectPayment(
+            @NotNull @DecimalMin("0.01") @DecimalMax("1000000000") @Digits(integer = 10, fraction = 2) BigDecimal amount,
+            @NotNull @PastOrPresent LocalDate paidOn,
+            @NotNull UUID historyRevision) { }
+    public record PaymentChange(PaymentView before, LocalDate paidOn, Split after) { }
+    public record CorrectionPreview(List<PaymentChange> changes, BigDecimal previousBalance, BigDecimal balance,
+                                    Plan previousForecast, Plan forecast, String forecastError) { }
     public record LoanDetail(UUID id, String name, BigDecimal principal, BigDecimal annualRate,
                              BigDecimal monthlyPayment, LocalDate firstPaymentDate, BigDecimal balance,
                              BigDecimal principalPaid, BigDecimal interestPaid, BigDecimal totalPaid,
                              boolean paidOff, LocalDate nextPaymentDate, BigDecimal nextInterest,
                              BigDecimal suggestedPayment, BigDecimal maximumPayment, List<PaymentView> payments,
                              DebtType debtType, BigDecimal creditLimit, BigDecimal availableCredit,
-                             BigDecimal dailyRate, LocalDate interestStartDate, String notes, long version) { }
+                             BigDecimal dailyRate, LocalDate interestStartDate, String notes, long version,
+                             UUID historyRevision) { }
     public record Forecast(Plan baseline, Plan scenario, BigDecimal interestSaved, int monthsSaved) { }
 }

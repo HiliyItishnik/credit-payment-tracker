@@ -72,14 +72,14 @@ class TrackerE2E {
     void startWithEmptyTracker() {
         assertEquals(database.getDatabaseName(), jdbc.queryForObject("SELECT current_database()", String.class));
         jdbc.execute("TRUNCATE payments, loans, monthly_budget");
-        page = browser.newPage();
+        page = browser.newContext().newPage();
         page.navigate("http://127.0.0.1:" + port + "/");
         assertThat(page.locator("#empty")).isVisible();
     }
 
     @AfterEach
     void closePage() {
-        if (page != null) page.close();
+        if (page != null) page.context().close();
     }
 
     @Test
@@ -87,6 +87,78 @@ class TrackerE2E {
         createLoan(LOAN);
         recordPayment();
         checkReports();
+    }
+
+    @Test
+    void correctionPreviewsHistoryAndScheduleBeforeSaving() {
+        createLoan(LOAN);
+        recordPayment();
+        recordSecondPayment(page);
+        page.locator("#tab-history").click();
+        page.locator(".edit-payment").first().click();
+        page.locator("#correction-amount").fill("15000");
+        page.locator("#preview-correction").click();
+        assertThat(page.locator("#correction-balance s")).hasText("79 540,87 ₽");
+        assertThat(page.locator("#correction-balance strong")).hasText("76 860,00 ₽");
+        var second = page.locator("#correction-history tbody tr").nth(1);
+        assertThat(second.locator("td:nth-child(3)")).hasText("10 000,00 ₽");
+        assertThat(second.locator("td:nth-child(4) strong")).hasText("860,00 ₽");
+        page.locator("#correction-future summary").click();
+        assertThat(page.locator("#correction-schedule tbody tr:first-child td:nth-child(4) strong"))
+                .hasText("768,60 ₽");
+        page.locator("#cancel-correction").click();
+        page.reload();
+        assertThat(page.locator("#balance")).hasText("79 540,87 ₽");
+
+        page.setViewportSize(390, 844);
+        page.locator("#tab-history").click();
+        page.locator(".edit-payment").first().click();
+        page.locator("#correction-date").fill("2024-12-30");
+        page.locator("#preview-correction").click();
+        assertThat(page.locator("#save-correction")).isVisible();
+        assertThat(page.locator("#correction-balance")).hasText("79 540,87 ₽");
+        assertThat(page.locator("#correction-future")).isHidden();
+        page.locator("#correction-amount").fill("15000");
+        assertThat(page.locator("#save-correction")).isHidden();
+        page.locator("#preview-correction").click();
+        assertThat(page.locator("#correction-balance strong")).hasText("76 860,00 ₽");
+        assertEquals(true, page.locator("#correction-dialog").evaluate("el => el.scrollWidth <= el.clientWidth"));
+        page.locator("#save-correction").click();
+        assertThat(page.locator("#balance")).hasText("76 860,00 ₽");
+        page.reload();
+        assertThat(page.locator("#balance")).hasText("76 860,00 ₽");
+        page.locator("#tab-history").click();
+        assertThat(page.locator("#history-table tbody tr:first-child td:nth-child(3)")).hasText("30 дек. 2024 г.");
+        assertThat(page.locator("#history-table tbody tr:nth-child(2) td:nth-child(5)")).hasText("860,00 ₽");
+    }
+
+    @Test
+    void correctionCannotOverwritePaymentAddedInAnotherTab() {
+        createLoan(LOAN);
+        recordPayment();
+        page.locator("#tab-history").click();
+        page.locator(".edit-payment").click();
+        page.locator("#correction-amount").fill("15000");
+        page.locator("#preview-correction").click();
+        assertThat(page.locator("#save-correction")).isVisible();
+        try (Page other = page.context().newPage()) {
+            other.navigate(page.url());
+            assertThat(other.locator("#balance")).hasText("88 654,33 ₽");
+            recordSecondPayment(other);
+        }
+        page.locator("#save-correction").click();
+        assertThat(page.locator("#correction-error")).containsText("История изменилась");
+        assertThat(page.locator("#save-correction")).isHidden();
+        page.reload();
+        assertThat(page.locator("#balance")).hasText("79 540,87 ₽");
+    }
+
+    private void recordSecondPayment(Page tab) {
+        tab.locator("#payment-amount").fill("10000");
+        tab.locator("#payment-date").fill("2025-02-02");
+        tab.getByText("Сохранить платёж").click();
+        assertThat(tab.locator("#history-count")).hasText("2");
+        assertThat(tab.locator("#balance")).hasText("79 540,87 ₽");
     }
 
     @Test
@@ -131,7 +203,7 @@ class TrackerE2E {
         assertThat(page.locator("#balance")).hasText("88 654,33 ₽");
         page.locator("#tab-history").click();
         assertThat(page.locator("#history-table tbody td")).hasText(new String[]{
-                "1", "31 дек. 2024 г.", "3 янв. 2025 г.", "12 345,67 ₽", "1 000,00 ₽", "11 345,67 ₽", "88 654,33 ₽"
+                "1", "31 дек. 2024 г.", "3 янв. 2025 г.", "12 345,67 ₽", "1 000,00 ₽", "11 345,67 ₽", "88 654,33 ₽", "Исправить"
         });
         checkReports();
     }

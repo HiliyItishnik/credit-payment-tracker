@@ -1,13 +1,15 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-const money = (value) => new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB', maximumFractionDigits: 2}).format(value);
-const date = (value) => value ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short', year: 'numeric'}).format(new Date(value + 'T12:00:00')) : '—';
+const currencyFormat = new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB', maximumFractionDigits: 2});
+const dayFormat = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short', year: 'numeric'});
+const money = value => currencyFormat.format(value);
+const date = value => value ? dayFormat.format(new Date(value + 'T12:00:00')) : '—';
 const todayInput = () => new Intl.DateTimeFormat('sv-SE').format(new Date());
 const state = {id: null, loan: null, loans: [], forecast: null, forecastError: null, generation: 0, busy: false, tab: 'schedule', attempt: null, forecastQuery: ''};
 let upcomingBalance = '';
 let upcomingRequest = 0;
 const debtNames = {LOAN: 'Кредит', CREDIT_CARD: 'Кредитная карта', MICROLOAN: 'Микрозайм'};
-const fieldNames = {name: 'Название', principal: 'Сумма долга', annualRate: 'Годовая ставка', monthlyPayment: 'Плановый платёж', firstPaymentDate: 'Дата первого платежа', amount: 'Сумма платежа', requestId: 'Идентификатор запроса', debtType: 'Тип долга', creditLimit: 'Кредитный лимит', dailyRate: 'Дневная ставка', interestStartDate: 'Начало начисления процентов'};
+const fieldNames = {name: 'Название', principal: 'Сумма долга', annualRate: 'Годовая ставка', monthlyPayment: 'Плановый платёж', firstPaymentDate: 'Дата первого платежа', amount: 'Сумма платежа', paidOn: 'Дата оплаты', requestId: 'Идентификатор запроса', debtType: 'Тип долга', creditLimit: 'Кредитный лимит', dailyRate: 'Дневная ставка', interestStartDate: 'Начало начисления процентов'};
 
 async function api(path, options = {}) {
   try {
@@ -289,7 +291,9 @@ function renderTable(id, rows, history) {
   const table = document.createElement('table');
   const head = table.createTHead().insertRow();
   const dateColumns = history ? ['По графику', 'Дата оплаты'] : ['Расчётная дата'];
-  ['№', ...dateColumns, 'Платёж', 'Проценты', 'Основной долг', 'Остаток'].forEach(label => {
+  const columns = ['№', ...dateColumns, 'Платёж', 'Проценты', 'Основной долг', 'Остаток'];
+  if (history) columns.push('Действие');
+  columns.forEach(label => {
     const th = document.createElement('th'); th.scope = 'col'; th.textContent = label; head.append(th);
   });
   const body = table.createTBody();
@@ -298,7 +302,16 @@ function renderTable(id, rows, history) {
     const dates = history ? [date(row.date), date(row.paidOn)] : [date(row.date)];
     [row.number, ...dates, money(history ? row.amount : row.payment), money(row.interest), money(row.principal), money(row.balance)]
       .forEach(value => { tr.insertCell().textContent = value; });
-    if (history) tr.cells[2].title = 'Запись создана: ' + new Date(row.recordedAt).toLocaleString('ru-RU');
+    if (history) {
+      tr.cells[2].title = 'Запись создана: ' + new Date(row.recordedAt).toLocaleString('ru-RU');
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'edit-payment mutating';
+      edit.textContent = 'Исправить';
+      edit.setAttribute('aria-label', 'Исправить платёж №' + row.number);
+      edit.addEventListener('click', () => openCorrection(row));
+      tr.insertCell().append(edit);
+    }
   });
   wrap.append(table); container.append(wrap);
 }

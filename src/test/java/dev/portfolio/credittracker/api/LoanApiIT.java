@@ -616,6 +616,105 @@ class LoanApiIT {
         assertEquals(1, countPayments());
         assertEquals(0, new BigDecimal("91000").compareTo(jdbc.queryForObject("select balance from payments", BigDecimal.class)));
     }
+
+    private String correction(String loanId, String amount, LocalDate paidOn) {
+        var revision = service.get(UUID.fromString(loanId)).historyRevision();
+        return json.writeValueAsString(new LoanDtos.CorrectPayment(new BigDecimal(amount), paidOn, revision));
+    }
+
+    @Test void previewAndCorrectionRecalculateLaterPaymentsWithoutRecreatingHistory() throws Exception {
+        String id = createLoan();
+        String first = savedPayment(id, "10000");
+        String second = savedPayment(id, "10000");
+        String path = "/api/loans/" + id + "/payments/" + first;
+        var before = service.get(UUID.fromString(id));
+        var keys = jdbc.queryForList("select id, request_id, recorded_at, due_date from payments order by installment_number");
+        String body = correction(id, "15000", LocalDate.of(2025, 12, 31));
+        mvc.perform(post(path + "/preview").contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.previousBalance").value(81910))
+                .andExpect(jsonPath("$.balance").value(76860))
+                .andExpect(jsonPath("$.changes[0].after.balance").value(86000))
+                .andExpect(jsonPath("$.changes[1].before.id").value(second))
+                .andExpect(jsonPath("$.changes[1].before.interest").value(910))
+                .andExpect(jsonPath("$.changes[1].after.interest").value(860))
+                .andExpect(jsonPath("$.changes[1].after.principal").value(9140))
+                .andExpect(jsonPath("$.previousForecast.rows[0].interest").value(819.1))
+                .andExpect(jsonPath("$.forecast.rows[0].interest").value(768.6));
+        assertEquals(before, service.get(UUID.fromString(id)));
+
+        mvc.perform(put(path).contentType(APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/loans/" + id))
+                .andExpect(jsonPath("$.payments[0].paidOn").value("2025-12-31"))
+                .andExpect(jsonPath("$.payments[1].amount").value(10000))
+                .andExpect(jsonPath("$.payments[1].interest").value(860))
+                .andExpect(jsonPath("$.interestPaid").value(1860))
+                .andExpect(jsonPath("$.balance").value(76860));
+        assertEquals(keys, jdbc.queryForList("select id, request_id, recorded_at, due_date from payments order by installment_number"));
+        mvc.perform(get("/api/reports/payments").param("from", "2025-12-31").param("to", "2025-12-31"))
+                .andExpect(jsonPath("$.rows[0].amount").value(15000));
+        assertDoesNotThrow(() -> backups.preview(backups.export()));
+        mvc.perform(put(path).contentType(APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        mvc.perform(delete("/api/loans/" + id + "/payments/" + second)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/loans/" + id)).andExpect(jsonPath("$.balance").value(86000));
+    }
+
+    @Test void correctingMiddleCardPaymentPreservesEarlierHistoryAndUpdatesAvailableCredit() throws Exception {
+        String id = createDebt(CARD);
+        savedPayment(id, "5000");
+        String second = savedPayment(id, "5000");
+        savedPayment(id, "5000");
+        var before = service.get(UUID.fromString(id));
+        String path = "/api/loans/" + id + "/payments/" + second;
+        String body = correction(id, "6000", before.payments().get(1).paidOn());
+        mvc.perform(post(path + "/preview").contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.changes.length()").value(2))
+                .andExpect(jsonPath("$.changes[0].before.number").value(2))
+                .andExpect(jsonPath("$.balance").value(38151.85));
+        mvc.perform(put(path).contentType(APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        var after = service.get(UUID.fromString(id));
+        assertEquals(before.payments().getFirst(), after.payments().getFirst());
+        assertEquals(new BigDecimal("61848.15"), after.availableCredit());
+    }
+
+    @Test void rejectsCorrectionThatInvalidatesALaterPaymentAndStalePreviews() throws Exception {
+        String id = createLoan();
+        String first = savedPayment(id, "10000");
+        String path = "/api/loans/" + id + "/payments/" + first;
+        LocalDate paidOn = LocalDate.now().minusDays(1);
+        String stale = correction(id, "12000", paidOn);
+        mvc.perform(post(path + "/preview").contentType(APPLICATION_JSON).content(stale)).andExpect(status().isOk());
+        savedPayment(id, "91910");
+        mvc.perform(put(path).contentType(APPLICATION_JSON).content(stale)).andExpect(status().isConflict());
+        String impossible = correction(id, "12000", paidOn);
+        var before = service.get(UUID.fromString(id));
+        mvc.perform(post(path + "/preview").contentType(APPLICATION_JSON).content(impossible))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("№2")));
+        mvc.perform(put(path).contentType(APPLICATION_JSON).content(impossible)).andExpect(status().isUnprocessableContent());
+        assertEquals(before, service.get(UUID.fromString(id)));
+        mvc.perform(put(path).contentType(APPLICATION_JSON).content(correction(id, "10000", LocalDate.now().plusDays(1))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test void dateOnlyCorrectionOfPaidOffMicroloanKeepsScheduledInterest() throws Exception {
+        String id = createDebt(MICROLOAN);
+        String payment = savedPayment(id, "12400");
+        String path = "/api/loans/" + id + "/payments/" + payment;
+        String body = correction(id, "12400", LocalDate.of(2025, 12, 30));
+        mvc.perform(put(path).contentType(APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/loans/" + id))
+                .andExpect(jsonPath("$.payments[0].paidOn").value("2025-12-30"))
+                .andExpect(jsonPath("$.payments[0].date").value("2026-02-01"))
+                .andExpect(jsonPath("$.interestPaid").value(2400))
+                .andExpect(jsonPath("$.paidOff").value(true));
+        mvc.perform(put(path).contentType(APPLICATION_JSON)
+                .content(correction(id, "10000", LocalDate.of(2025, 12, 30)))).andExpect(status().isNoContent());
+        mvc.perform(get("/api/loans/" + id)).andExpect(jsonPath("$.balance").value(2400))
+                .andExpect(jsonPath("$.paidOff").value(false));
+    }
+
     @Test void repeatingRequestIdReturnsSamePayment() throws Exception {
         String id = createLoan(); UUID key = UUID.randomUUID();
         String first = JsonPath.read(pay(id, key, "10000").andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");

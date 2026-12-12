@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/styles.css">
   <script src="/request.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/correction.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">К содержимому</a>
@@ -124,6 +125,41 @@
     <label id="new-date-label" for="new-date">Дата первого платежа</label><input id="new-date" name="firstPaymentDate" type="date" min="1900-01-01" max="2200-12-31" required><p class="field-hint">Дальше — тот же день месяца или последний день короткого месяца.</p>
     <p id="create-error" class="form-error" role="alert" hidden></p><div class="dialog-actions"><button id="fill-example" class="button secondary" type="button">Подставить пример</button><button class="button primary mutating" type="submit">Добавить долг</button></div>
   </form></dialog>
+  <dialog id="correction-dialog" aria-labelledby="correction-title">
+    <div class="dialog-heading">
+      <h2 id="correction-title"></h2>
+      <button id="close-correction" type="button" class="close-button" aria-label="Закрыть исправление">×</button>
+    </div>
+    <p id="correction-period" class="subtle"></p>
+    <form id="correction-form">
+      <div class="form-grid">
+        <label>Сумма платежа, ₽<input id="correction-amount" inputmode="decimal" autocomplete="off" required></label>
+        <label>Дата оплаты<input id="correction-date" type="date" min="1900-01-01" required></label>
+      </div>
+      <p class="subtle">Дата оплаты определяет месяц в бюджете и отчётах. Проценты считаются по датам графика.</p>
+      <p id="correction-error" class="form-error" role="alert" hidden></p>
+      <div id="correction-preview" hidden>
+        <dl class="correction-metrics" aria-live="polite">
+          <div><dt>Остаток долга</dt><dd id="correction-balance"></dd></div>
+          <div><dt>Будущие проценты</dt><dd id="correction-interest"></dd></div>
+          <div><dt>Погашение по графику</dt><dd id="correction-payoff"></dd></div>
+        </dl>
+        <p id="correction-warning" class="notice" hidden></p>
+        <h3>Изменения в истории</h3>
+        <p id="correction-explanation" class="subtle"></p>
+        <div id="correction-history" class="table-wrap" tabindex="0" role="region" aria-label="Платежи до и после исправления"></div>
+        <details id="correction-future">
+          <summary>Сравнить будущий график</summary>
+          <div id="correction-schedule" class="table-wrap" tabindex="0" role="region" aria-label="Сравнение будущих платежей"></div>
+        </details>
+      </div>
+      <div class="dialog-actions">
+        <button id="cancel-correction" class="button secondary" type="button">Отмена</button>
+        <button id="preview-correction" class="button primary" type="submit">Показать изменения</button>
+        <button id="save-correction" class="button primary" type="button" hidden>Сохранить изменения</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="delete-dialog" aria-labelledby="delete-title"><form id="delete-form">
     <h2 id="delete-title">Переместить долг в корзину?</h2><p id="delete-description" class="subtle"></p>
     <p id="delete-error" class="form-error" role="alert" hidden></p>

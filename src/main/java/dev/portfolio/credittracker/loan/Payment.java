@@ -41,12 +41,21 @@ public class Payment {
         this.requestId = requestId;
         this.installmentNumber = installmentNumber;
         this.dueDate = loan.getFirstPaymentDate().plusMonths(installmentNumber - 1L);
+        this.recordedAt = Instant.now();
+        this.paidOn = paidOn;
+        applySplit(split);
+    }
+
+    void correct(Split split, LocalDate date) {
+        if (!date.equals(getPaidOn())) paidOn = date;
+        applySplit(split);
+    }
+
+    private void applySplit(Split split) {
         this.amount = split.amount();
         this.interest = split.interest();
         this.principal = split.principal();
         this.balance = split.balance();
-        this.recordedAt = Instant.now();
-        this.paidOn = paidOn;
     }
 
     public UUID getId() { return id; }

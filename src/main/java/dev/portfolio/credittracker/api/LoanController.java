@@ -57,6 +57,19 @@ public class LoanController {
         return ResponseEntity.status(201).body(payment);
     }
 
+    @PostMapping("/{id}/payments/{paymentId}/preview")
+    public CorrectionPreview previewCorrection(@PathVariable UUID id, @PathVariable UUID paymentId,
+                                               @Valid @RequestBody CorrectPayment request) {
+        return service.previewCorrection(id, paymentId, request);
+    }
+
+    @PutMapping("/{id}/payments/{paymentId}")
+    public ResponseEntity<Void> correctPayment(@PathVariable UUID id, @PathVariable UUID paymentId,
+                                               @Valid @RequestBody CorrectPayment request) {
+        service.correctPayment(id, paymentId, request);
+        return ResponseEntity.noContent().build();
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
         service.delete(id);

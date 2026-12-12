@@ -9,7 +9,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -69,7 +71,7 @@ public class LoanService {
         }).toList();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public LoanDetail get(UUID id) {
         return detail(find(id), history(id));
     }
@@ -99,10 +101,88 @@ public class LoanService {
         }
         List<Payment> history = history(id);
         var split = calculator.splitPayment(loan.terms(), balance(loan, history), history.size(), request.amount());
-        if (request.paidOn() != null && request.paidOn().getYear() < 1900) {
+        validatePaymentDate(request.paidOn());
+        return view(payments.saveAndFlush(new Payment(loan, request.requestId(), history.size() + 1, split, request.paidOn())));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public CorrectionPreview previewCorrection(UUID id, UUID paymentId, CorrectPayment request) {
+        Loan loan = find(id);
+        var history = history(id);
+        var changes = recalculate(loan, history, paymentId, request);
+        var previousBalance = history.getLast().getBalance();
+        var balance = changes.getLast().after().balance();
+        // Both schedules must use the same snapshot, even if another tab records a payment.
+        AmortizationCalculator.Plan previousForecast;
+        try {
+            previousForecast = calculator.plan(loan.terms(), previousBalance, history.size(), ZERO, ZERO);
+        } catch (CalculationException ex) {
+            // A correction may make a previously unavailable schedule possible.
+            previousForecast = null;
+        }
+        try {
+            var forecast = calculator.plan(loan.terms(), balance, history.size(), ZERO, ZERO);
+            return new CorrectionPreview(changes, previousBalance, balance, previousForecast, forecast, null);
+        } catch (CalculationException ex) {
+            // A valid recorded history can still have an insufficient future monthly payment.
+            return new CorrectionPreview(changes, previousBalance, balance, previousForecast, null, ex.getMessage());
+        }
+    }
+
+    @Transactional
+    public void correctPayment(UUID id, UUID paymentId, CorrectPayment request) {
+        Loan loan = loans.findLockedById(id).orElseThrow(this::notFound);
+        var history = history(id);
+        var changes = recalculate(loan, history, paymentId, request);
+        for (var change : changes) {
+            history.get(change.before().number() - 1).correct(change.after(), change.paidOn());
+        }
+    }
+
+    private List<PaymentChange> recalculate(Loan loan, List<Payment> history, UUID paymentId, CorrectPayment request) {
+        validatePaymentDate(request.paidOn());
+        if (!historyRevision(loan, history).equals(request.historyRevision())) {
+            throw new ApiException(HttpStatus.CONFLICT, "История изменилась. Обнови страницу и повтори расчёт.");
+        }
+        Payment edited = history.stream().filter(payment -> payment.getId().equals(paymentId)).findFirst()
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Платёж не найден в истории этого долга."));
+        if (edited.getAmount().compareTo(request.amount()) == 0 && edited.getPaidOn().equals(request.paidOn())) {
+            throw new CalculationException("Измени сумму или дату оплаты.");
+        }
+
+        int start = edited.getInstallmentNumber() - 1;
+        BigDecimal balance = start == 0 ? loan.getPrincipal() : history.get(start - 1).getBalance();
+        var terms = loan.terms();
+        var changes = new ArrayList<PaymentChange>();
+        for (int index = start; index < history.size(); index++) {
+            var payment = history.get(index);
+            var amount = index == start ? request.amount() : payment.getAmount();
+            var paidOn = index == start ? request.paidOn() : payment.getPaidOn();
+            try {
+                var split = calculator.splitPayment(terms, balance, index, amount);
+                changes.add(new PaymentChange(view(payment), paidOn, split));
+                balance = split.balance();
+            } catch (CalculationException ex) {
+                throw new CalculationException("Платёж №" + payment.getInstallmentNumber() + ". " + ex.getMessage());
+            }
+        }
+        return changes;
+    }
+
+    private void validatePaymentDate(LocalDate date) {
+        if (date != null && date.getYear() < 1900) {
             throw new CalculationException("Дата оплаты должна быть не раньше 1900 года.");
         }
-        return view(payments.saveAndFlush(new Payment(loan, request.requestId(), history.size() + 1, split, request.paidOn())));
+    }
+
+    // Loan.version alone does not change on payment insert, correction or undo.
+    private UUID historyRevision(Loan loan, List<Payment> history) {
+        var key = new StringBuilder().append(loan.getId()).append(':').append(loan.getVersion());
+        for (var payment : history) {
+            key.append('|').append(payment.getId()).append(':').append(payment.getAmount())
+                    .append(':').append(payment.getPaidOn());
+        }
+        return UUID.nameUUIDFromBytes(key.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     @Transactional
@@ -181,7 +261,8 @@ public class LoanService {
                 loan.getMonthlyPayment().min(maximum), maximum, history.stream().map(this::view).toList(),
                 loan.getDebtType(), loan.getCreditLimit(),
                 loan.getCreditLimit() == null ? null : loan.getCreditLimit().subtract(balance),
-                loan.getDailyRate(), loan.getInterestStartDate(), loan.getNotes(), loan.getVersion());
+                loan.getDailyRate(), loan.getInterestStartDate(), loan.getNotes(), loan.getVersion(),
+                historyRevision(loan, history));
     }
     private PaymentView view(Payment p) {
         return new PaymentView(p.getId(), p.getInstallmentNumber(), p.getDueDate(), p.getAmount(),
